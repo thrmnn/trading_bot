@@ -1,0 +1,74 @@
+"""Trading bot configuration."""
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# --- Exchange Configuration ---
+EXCHANGES = {
+    "binance": {
+        "api_key": os.getenv("BINANCE_API_KEY", ""),
+        "secret": os.getenv("BINANCE_SECRET", ""),
+        "sandbox": False,
+    },
+    "kraken": {
+        "api_key": os.getenv("KRAKEN_API_KEY", ""),
+        "secret": os.getenv("KRAKEN_SECRET", ""),
+        "sandbox": False,
+    },
+}
+
+# --- Markets & Symbols ---
+WATCHLIST = {
+    "crypto": {
+        "exchange": "binance",
+        "symbols": ["BTC/USDT", "ETH/USDT", "SOL/USDT", "AVAX/USDT", "LINK/USDT"],
+    },
+    "forex": {
+        "exchange": "kraken",
+        "symbols": ["EUR/USD", "GBP/USD"],
+    },
+    "gold": {
+        "exchange": "kraken",
+        "symbols": ["XAU/USD"],
+    },
+}
+
+# --- Timeframes ---
+TIMEFRAMES = {
+    "primary": "4h",
+    "secondary": "1h",
+    "higher": "1d",
+}
+
+CANDLE_LIMIT = 200  # Number of candles to fetch per request
+
+# --- Technical Indicators ---
+INDICATORS = {
+    "ema_fast": 20,
+    "ema_mid": 50,
+    "ema_slow": 200,
+    "rsi_period": 14,
+    "atr_period": 14,
+    "bb_period": 20,
+    "bb_std": 2.0,
+    "volume_ma_period": 20,
+}
+
+# --- Risk Parameters ---
+ACCOUNT_BALANCE = float(os.getenv("ACCOUNT_BALANCE", "7500"))
+MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "0.015"))  # 1.5%
+MAX_PORTFOLIO_RISK = float(os.getenv("MAX_PORTFOLIO_RISK", "0.08"))   # 8%
+MAX_CONCURRENT_POSITIONS = 4
+MIN_RR_RATIO = 3.0  # Minimum reward:risk ratio
+MAX_LEVERAGE = {"crypto": 5, "forex": 10, "gold": 5}
+
+# --- Scoring ---
+MIN_SETUP_SCORE = 65  # Minimum score to generate a signal (0-100)
+
+# --- Paths ---
+OBSIDIAN_JOURNAL_PATH = os.getenv(
+    "OBSIDIAN_JOURNAL_PATH",
+    "/mnt/c/Users/theoh/OneDrive/Documents/Obsidian Vaults/Ob_Perso_Vault/Areas/Swing Trading/Trading Journal",
+)

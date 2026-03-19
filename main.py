@@ -1,0 +1,79 @@
+"""Trading Signal Bot — main entry point.
+
+Usage:
+    python main.py --scan              # Full scan of all markets
+    python main.py --scan --market crypto   # Scan crypto only
+    python main.py --scan --dry-run    # Scan without sending alerts
+"""
+
+import argparse
+import sys
+
+from bot.scanner import scan_market, format_scan_report
+from bot.notifier import send_alert, send_scan_summary
+from journal.logger import log_signal_to_journal, log_scan_summary
+from config import WATCHLIST
+
+
+def run_scan(market: str | None = None, dry_run: bool = False) -> int:
+    """Run the market scanner and process results.
+
+    Returns the number of signals found.
+    """
+    print("=" * 60)
+    print("  TRADING SIGNAL BOT — Pre-Market Scan")
+    print("=" * 60)
+
+    # Count total symbols
+    if market:
+        total_symbols = len(WATCHLIST[market]["symbols"])
+    else:
+        total_symbols = sum(len(v["symbols"]) for v in WATCHLIST.values())
+
+    print(f"\nScanning {total_symbols} symbols across {'all markets' if not market else market}...\n")
+
+    # Run scanner
+    signals = scan_market(market)
+
+    # Print report
+    report = format_scan_report(signals)
+    print(f"\n{'='*60}")
+    print(report)
+    print(f"{'='*60}\n")
+
+    if dry_run:
+        print("[DRY RUN] Skipping alerts and journal logging.")
+        return len(signals)
+
+    # Send alerts for each signal
+    for signal, position in signals:
+        if position.approved:
+            send_alert(signal, position)
+            log_signal_to_journal(signal, position)
+        else:
+            print(f"[main] Skipping {signal.symbol}: {position.rejection_reason}")
+
+    # Send scan summary
+    send_scan_summary(total_symbols, len(signals))
+    log_scan_summary(total_symbols, signals)
+
+    return len(signals)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Trading Signal Bot")
+    parser.add_argument("--scan", action="store_true", help="Run market scanner")
+    parser.add_argument("--market", type=str, choices=["crypto", "forex", "gold"], help="Scan specific market")
+    parser.add_argument("--dry-run", action="store_true", help="Scan without sending alerts or logging")
+
+    args = parser.parse_args()
+
+    if not args.scan:
+        parser.print_help()
+        sys.exit(1)
+
+    run_scan(market=args.market, dry_run=args.dry_run)
+
+
+if __name__ == "__main__":
+    main()
