@@ -7,3 +7,6 @@ venv/
 dist/
 build/
 .pytest_cache/
+*.key
+*.pem
+credentials/

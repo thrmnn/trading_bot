@@ -1,5 +1,7 @@
 """Auto-log trade signals to Obsidian Trading Journal."""
 
+from __future__ import annotations
+
 import os
 from datetime import datetime
 

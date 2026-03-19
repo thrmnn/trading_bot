@@ -3,6 +3,8 @@
 Identifies pullbacks to EMA 20/50 in a trending market with reversal candle confirmation.
 """
 
+from __future__ import annotations
+
 import pandas as pd
 
 from data.indicators import is_uptrend, is_downtrend

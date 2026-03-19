@@ -6,6 +6,8 @@ Usage:
     python main.py --scan --dry-run    # Scan without sending alerts
 """
 
+from __future__ import annotations
+
 import argparse
 import sys
 

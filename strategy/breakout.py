@@ -3,6 +3,8 @@
 Detects breakouts through horizontal S/R levels, then looks for retest entries.
 """
 
+from __future__ import annotations
+
 import pandas as pd
 import numpy as np
 

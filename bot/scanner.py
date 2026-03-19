@@ -1,5 +1,7 @@
 """Market scanner: scan watchlist, find setups, score them."""
 
+from __future__ import annotations
+
 from data.fetcher import fetch_ohlcv
 from data.indicators import add_all_indicators
 from strategy.base import Signal

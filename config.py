@@ -1,5 +1,7 @@
 """Trading bot configuration."""
 
+from __future__ import annotations
+
 import os
 from dotenv import load_dotenv
 
@@ -8,13 +10,9 @@ load_dotenv()
 # --- Exchange Configuration ---
 EXCHANGES = {
     "binance": {
-        "api_key": os.getenv("BINANCE_API_KEY", ""),
-        "secret": os.getenv("BINANCE_SECRET", ""),
         "sandbox": False,
     },
     "kraken": {
-        "api_key": os.getenv("KRAKEN_API_KEY", ""),
-        "secret": os.getenv("KRAKEN_SECRET", ""),
         "sandbox": False,
     },
 }
@@ -30,9 +28,14 @@ WATCHLIST = {
         "symbols": ["EUR/USD", "GBP/USD"],
     },
     "gold": {
-        "exchange": "kraken",
+        "exchange": "binance",  # exchange unused — gold fetched via yfinance
         "symbols": ["XAU/USD"],
     },
+}
+
+# --- yfinance fallback for symbols not available on ccxt exchanges ---
+YFINANCE_SYMBOLS = {
+    "XAU/USD": "GC=F",  # Gold futures
 }
 
 # --- Timeframes ---

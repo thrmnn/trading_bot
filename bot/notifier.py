@@ -1,5 +1,7 @@
 """Send trading alerts via openclaw system event."""
 
+from __future__ import annotations
+
 import subprocess
 
 from strategy.base import Signal

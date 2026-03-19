@@ -1,5 +1,7 @@
 """Risk management: position sizing, portfolio risk checks."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from config import (
