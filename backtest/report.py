@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import statistics
+
 from backtest.engine import BacktestTrade
 
 
@@ -52,6 +54,19 @@ def print_report(trades: list[BacktestTrade], symbol: str = "ALL") -> dict:
     print(f"  Avg loss:        {avg_loss_r:.2f}R")
     print(f"  Expectancy:      {expectancy:+.3f}R/trade")
     print(f"  Avg hold:        {avg_hold:.1f} candles ({avg_hold*4:.0f}h)")
+
+    gross_wins = sum(t.pnl_r for t in closed if t.pnl_r > 0)
+    gross_losses = abs(sum(t.pnl_r for t in closed if t.pnl_r < 0))
+    profit_factor = gross_wins / gross_losses if gross_losses > 0 else float("inf")
+    pnl_values = [t.pnl_r for t in closed]
+    sharpe = (sum(pnl_values) / len(pnl_values)) / statistics.stdev(pnl_values) if len(pnl_values) > 2 else 0
+
+    print(f"  Profit factor:   {profit_factor:.2f}")
+    print(f"  Sharpe (trades): {sharpe:.2f}")
+
+    if closed and hasattr(closed[-1], "equity_after") and closed[-1].equity_after > 0:
+        print(f"  Final equity:    ${closed[-1].equity_after:,.0f} (started $7,500)")
+
     print(f"\n  By strategy:")
     for name, stats in strategies.items():
         total_s = stats["wins"] + stats["losses"]
@@ -67,4 +82,7 @@ def print_report(trades: list[BacktestTrade], symbol: str = "ALL") -> dict:
         "total_r": total_r,
         "expectancy": expectancy,
         "avg_hold_candles": avg_hold,
+        "profit_factor": profit_factor,
+        "sharpe": sharpe,
+        "final_equity": closed[-1].equity_after if closed else 7500.0,
     }

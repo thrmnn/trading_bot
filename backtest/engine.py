@@ -20,9 +20,10 @@ from data.fetcher import fetch_ohlcv
 from data.indicators import add_all_indicators
 from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy
+from strategy.rsi_divergence import RSIDivergenceStrategy
 from config import WATCHLIST, TIMEFRAMES
 
-STRATEGIES = [EMAPullbackStrategy(), BreakoutRetestStrategy()]
+STRATEGIES = [EMAPullbackStrategy(), BreakoutRetestStrategy(), RSIDivergenceStrategy()]
 
 
 @dataclass
@@ -43,6 +44,7 @@ class BacktestTrade:
     exit_idx: int = 0
     pnl_r: float = 0.0
     candles_held: int = 0
+    equity_after: float = 0.0
 
 
 def run_backtest(
@@ -69,6 +71,9 @@ def run_backtest(
 
     trades = []
     warmup = 210  # Need 200+ candles for EMA200
+    running_equity = 7500.0
+    peak_equity = 7500.0
+    max_drawdown = 0.0
 
     print(f"[backtest] {symbol}: {len(df_full)} candles, scanning from candle {warmup}...")
 
@@ -91,93 +96,157 @@ def run_backtest(
                 continue
 
             trade = _evaluate_signal(signal, future, i, str(df_full.index[i]))
+            risk_usd = running_equity * 0.015  # 1.5% risk per trade
+            running_equity += trade.pnl_r * risk_usd
+            trade.equity_after = round(running_equity, 2)
+            if running_equity > peak_equity:
+                peak_equity = running_equity
+            dd = (peak_equity - running_equity) / peak_equity
+            if dd > max_drawdown:
+                max_drawdown = dd
             trades.append(trade)
             break  # One signal per candle per symbol (avoid duplicates)
 
     print(f"[backtest] {symbol}: {len(trades)} signals found")
+    print(f"[backtest] {symbol}: max drawdown {max_drawdown:.1%}, final equity ${running_equity:,.0f}")
     return trades
 
 
-def _evaluate_signal(
-    signal, future: pd.DataFrame, signal_idx: int, signal_time: str
-) -> BacktestTrade:
-    """Walk forward through future candles to find TP or SL hit."""
+def _evaluate_signal(signal, future: pd.DataFrame, signal_idx: int, signal_time: str) -> BacktestTrade:
+    """Walk forward through future candles with partial exit simulation."""
     trade = BacktestTrade(
-        symbol=signal.symbol,
-        strategy=signal.strategy,
-        direction=signal.direction,
-        entry=signal.entry,
-        stop_loss=signal.stop_loss,
-        tp1=signal.tp1,
-        tp2=signal.tp2,
-        tp3=signal.tp3,
-        score=signal.score,
-        signal_idx=signal_idx,
-        signal_time=signal_time,
+        symbol=signal.symbol, strategy=signal.strategy, direction=signal.direction,
+        entry=signal.entry, stop_loss=signal.stop_loss,
+        tp1=signal.tp1, tp2=signal.tp2, tp3=signal.tp3,
+        score=signal.score, signal_idx=signal_idx, signal_time=signal_time,
     )
-
     risk = abs(signal.entry - signal.stop_loss)
     if risk == 0:
-        trade.outcome = "open"
         return trade
 
-    for j, (_, candle) in enumerate(future.iterrows()):
-        if signal.direction == "long":
-            # SL hit?
-            if candle["low"] <= signal.stop_loss:
-                trade.outcome = "sl"
-                trade.exit_price = signal.stop_loss
-                trade.pnl_r = -1.0
-                trade.candles_held = j + 1
-                return trade
-            # TP hits (in order)
-            if candle["high"] >= signal.tp3:
-                trade.outcome = "tp3"
-                trade.exit_price = signal.tp3
-                trade.pnl_r = (signal.tp3 - signal.entry) / risk
-                trade.candles_held = j + 1
-                return trade
-            if candle["high"] >= signal.tp2:
-                trade.outcome = "tp2"
-                trade.exit_price = signal.tp2
-                trade.pnl_r = (signal.tp2 - signal.entry) / risk
-                trade.candles_held = j + 1
-                return trade
-            if candle["high"] >= signal.tp1:
-                trade.outcome = "tp1"
-                trade.exit_price = signal.tp1
-                trade.pnl_r = (signal.tp1 - signal.entry) / risk
-                trade.candles_held = j + 1
-                return trade
-        else:  # short
-            if candle["high"] >= signal.stop_loss:
-                trade.outcome = "sl"
-                trade.exit_price = signal.stop_loss
-                trade.pnl_r = -1.0
-                trade.candles_held = j + 1
-                return trade
-            if candle["low"] <= signal.tp3:
-                trade.outcome = "tp3"
-                trade.exit_price = signal.tp3
-                trade.pnl_r = (signal.entry - signal.tp3) / risk
-                trade.candles_held = j + 1
-                return trade
-            if candle["low"] <= signal.tp2:
-                trade.outcome = "tp2"
-                trade.exit_price = signal.tp2
-                trade.pnl_r = (signal.entry - signal.tp2) / risk
-                trade.candles_held = j + 1
-                return trade
-            if candle["low"] <= signal.tp1:
-                trade.outcome = "tp1"
-                trade.exit_price = signal.tp1
-                trade.pnl_r = (signal.entry - signal.tp1) / risk
-                trade.candles_held = j + 1
-                return trade
+    PARTIAL = [0.40, 0.35, 0.25]  # units exited at TP1, TP2, TP3
+    units_remaining = 1.0
+    current_sl = signal.stop_loss  # tracks breakeven after TP1
+    breakeven_set = False
+    trailing_active = False
+    trailing_sl = signal.stop_loss
+    tp_hits = []
+    total_pnl_r = 0.0
+    atr_series = future["atr"] if "atr" in future.columns else None
 
-    # No TP or SL hit in 50 candles — mark as open/expired
-    trade.outcome = "open"
-    trade.exit_price = future.iloc[-1]["close"]
-    trade.pnl_r = (future.iloc[-1]["close"] - signal.entry) / risk if signal.direction == "long" else (signal.entry - future.iloc[-1]["close"]) / risk
-    trade.candles_held = len(future)
+    for j, (_, candle) in enumerate(future.iterrows()):
+        current_atr = atr_series.iloc[j] if atr_series is not None and j < len(atr_series) else risk * 0.5
+
+        if signal.direction == "long":
+            effective_sl = max(current_sl, trailing_sl) if trailing_active else current_sl
+
+            # SL check
+            if candle["low"] <= effective_sl:
+                if breakeven_set:
+                    # No further loss — already banked TP1 profits
+                    pass
+                else:
+                    total_pnl_r += -1.0 * units_remaining
+                    trade.outcome = "sl"
+                    trade.exit_price = effective_sl
+                trade.candles_held = j + 1
+                break
+
+            # TP1
+            if "tp1" not in tp_hits and candle["high"] >= signal.tp1:
+                pnl = (signal.tp1 - signal.entry) / risk * PARTIAL[0]
+                total_pnl_r += pnl
+                units_remaining -= PARTIAL[0]
+                current_sl = signal.entry  # breakeven
+                breakeven_set = True
+                tp_hits.append("tp1")
+                trade.outcome = "tp1"
+                trade.exit_price = signal.tp1
+
+            # TP2
+            if "tp2" not in tp_hits and "tp1" in tp_hits and candle["high"] >= signal.tp2:
+                pnl = (signal.tp2 - signal.entry) / risk * PARTIAL[1]
+                total_pnl_r += pnl
+                units_remaining -= PARTIAL[1]
+                trailing_sl = candle["close"] - current_atr * 1.5
+                trailing_active = True
+                tp_hits.append("tp2")
+                trade.outcome = "tp2"
+                trade.exit_price = signal.tp2
+
+            # TP3
+            if "tp3" not in tp_hits and "tp2" in tp_hits and candle["high"] >= signal.tp3:
+                pnl = (signal.tp3 - signal.entry) / risk * units_remaining
+                total_pnl_r += pnl
+                units_remaining = 0
+                tp_hits.append("tp3")
+                trade.outcome = "tp3"
+                trade.exit_price = signal.tp3
+                trade.candles_held = j + 1
+                break
+
+            # Update trailing SL
+            if trailing_active:
+                new_trail = candle["close"] - current_atr * 1.5
+                if new_trail > trailing_sl:
+                    trailing_sl = new_trail
+
+        else:  # short — mirror
+            effective_sl = min(current_sl, trailing_sl) if trailing_active else current_sl
+
+            if candle["high"] >= effective_sl:
+                if not breakeven_set:
+                    total_pnl_r += -1.0 * units_remaining
+                trade.outcome = "sl"
+                trade.exit_price = effective_sl
+                trade.candles_held = j + 1
+                break
+
+            if "tp1" not in tp_hits and candle["low"] <= signal.tp1:
+                pnl = (signal.entry - signal.tp1) / risk * PARTIAL[0]
+                total_pnl_r += pnl
+                units_remaining -= PARTIAL[0]
+                current_sl = signal.entry
+                breakeven_set = True
+                tp_hits.append("tp1")
+                trade.outcome = "tp1"
+                trade.exit_price = signal.tp1
+
+            if "tp2" not in tp_hits and "tp1" in tp_hits and candle["low"] <= signal.tp2:
+                pnl = (signal.entry - signal.tp2) / risk * PARTIAL[1]
+                total_pnl_r += pnl
+                units_remaining -= PARTIAL[1]
+                trailing_sl = candle["close"] + current_atr * 1.5
+                trailing_active = True
+                tp_hits.append("tp2")
+                trade.outcome = "tp2"
+                trade.exit_price = signal.tp2
+
+            if "tp3" not in tp_hits and "tp2" in tp_hits and candle["low"] <= signal.tp3:
+                pnl = (signal.entry - signal.tp3) / risk * units_remaining
+                total_pnl_r += pnl
+                units_remaining = 0
+                tp_hits.append("tp3")
+                trade.outcome = "tp3"
+                trade.exit_price = signal.tp3
+                trade.candles_held = j + 1
+                break
+
+            if trailing_active:
+                new_trail = candle["close"] + current_atr * 1.5
+                if new_trail < trailing_sl:
+                    trailing_sl = new_trail
+
+    # Expired without outcome
+    if not trade.candles_held:
+        trade.outcome = "open"
+        if signal.direction == "long":
+            final_pnl = (future.iloc[-1]["close"] - signal.entry) / risk * units_remaining
+        else:
+            final_pnl = (signal.entry - future.iloc[-1]["close"]) / risk * units_remaining
+        total_pnl_r += final_pnl
+        trade.exit_price = future.iloc[-1]["close"]
+        trade.candles_held = len(future)
+
+    trade.pnl_r = round(total_pnl_r, 4)
     return trade
