@@ -193,45 +193,59 @@ class BreakoutRetestStrategy(Strategy):
         )
 
     def score_setup(self, df: pd.DataFrame) -> int:
-        """Score breakout setup 0-100."""
+        """Score breakout+retest setup 0-100 using independent factors."""
         score = 0
         latest = df.iloc[-1]
 
-        # Volume on breakout (0-25)
-        if latest["volume_ratio"] > 2.0:
-            score += 25
-        elif latest["volume_ratio"] > 1.5:
-            score += 20
-        elif latest["volume_ratio"] > 1.0:
+        # 1. Volume on the breakout candle (0-30)
+        # Find the breakout candle (highest volume in last 8 candles)
+        breakout_window = df.iloc[-10:-2]
+        max_vol_ratio = breakout_window["volume_ratio"].max()
+        if max_vol_ratio >= 2.5:
+            score += 30
+        elif max_vol_ratio >= 1.8:
+            score += 22
+        elif max_vol_ratio >= 1.3:
             score += 12
+        # Low volume breakout = likely false
 
-        # RSI position (0-15): not overbought/oversold
-        if 40 <= latest["rsi"] <= 65:
-            score += 15
-        elif 35 <= latest["rsi"] <= 70:
-            score += 8
+        # 2. Retest candle quality (0-20)
+        # Retest should be on LOW volume (no aggressive sellers at new support)
+        retest_vol = df.iloc[-2]["volume_ratio"]  # the retest candle
+        if retest_vol < 0.7:
+            score += 20  # Ideal: sellers exhausted
+        elif retest_vol < 1.0:
+            score += 12
+        # High retest volume = possible rejection, not true support
 
-        # Trend alignment (0-20): higher TF trend supports direction
-        if latest["close"] > latest["ema_50"]:
+        # 3. Level significance (0-20)
+        # More touches on the level = stronger level
+        # Proxy: ATR-normalized price variance in the zone
+        # Use BB width as proxy for compression around the level
+        if latest["bb_width"] is not None:
+            if latest["bb_width"] < 0.04:
+                score += 20  # Tight compression at level = strong zone
+            elif latest["bb_width"] < 0.07:
+                score += 12
+            elif latest["bb_width"] < 0.12:
+                score += 5
+
+        # 4. RSI at retest (0-15)
+        # Not overbought/oversold — room to run
+        rsi = latest["rsi"]
+        if 45 <= rsi <= 60:
+            score += 15  # Ideal RSI for retest entry
+        elif 40 <= rsi <= 65:
             score += 10
-        if latest["ema_50"] > latest["ema_200"]:
-            score += 10
-
-        # Candle strength (0-15)
-        body = abs(latest["close"] - latest["open"])
-        full_range = latest["high"] - latest["low"]
-        if full_range > 0 and body / full_range > 0.6:
-            score += 15
-        elif full_range > 0 and body / full_range > 0.4:
-            score += 8
-
-        # ATR confirmation (0-10): volatility expanding
-        if latest["atr_ratio"] > 1.2:
-            score += 10
-        elif latest["atr_ratio"] > 0.9:
+        elif 35 <= rsi <= 70:
             score += 5
 
-        # Clean structure (0-15): multiple touches on the level
-        score += 15  # Simplified — level was already validated in _find_sr_levels
+        # 5. Trend alignment with higher structure (0-15)
+        # EMA200 slope — are we trading WITH the major trend?
+        ema200_slope = (latest["ema_200"] - df.iloc[-10]["ema_200"]) / df.iloc[-10]["ema_200"] * 100
+        if abs(ema200_slope) >= 0.5:
+            score += 15
+        elif abs(ema200_slope) >= 0.2:
+            score += 8
 
         return min(score, 100)
