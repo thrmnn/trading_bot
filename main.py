@@ -3,7 +3,10 @@
 Usage:
     python main.py --scan              # Full scan of all markets
     python main.py --scan --market crypto   # Scan crypto only
-    python main.py --scan --dry-run    # Scan without sending alerts
+    python main.py --scan --dry-run    # Scan without sending alerts or logging
+    python main.py --scan --paper      # Scan + auto-open paper trades for all signals
+    python main.py --status            # Show paper trading P&L summary
+    python main.py --close <trade_id> <exit_price> [--reason sl_hit|tp1_hit|tp2_hit|tp3_hit]
 """
 
 from __future__ import annotations
@@ -13,20 +16,20 @@ import sys
 
 from bot.scanner import scan_market, format_scan_report
 from bot.notifier import send_alert, send_scan_summary
+from bot.watchlist import update_obsidian_watchlist
 from journal.logger import log_signal_to_journal, log_scan_summary
+from paper.tracker import open_paper_trade, close_paper_trade, print_summary
 from config import WATCHLIST
 
 
-def run_scan(market: str | None = None, dry_run: bool = False) -> int:
-    """Run the market scanner and process results.
-
-    Returns the number of signals found.
-    """
+def run_scan(market: str | None = None, dry_run: bool = False, paper: bool = False) -> int:
+    """Run the market scanner and process results."""
     print("=" * 60)
     print("  TRADING SIGNAL BOT — Pre-Market Scan")
+    if paper:
+        print("  [PAPER TRADE MODE]")
     print("=" * 60)
 
-    # Count total symbols
     if market:
         total_symbols = len(WATCHLIST[market]["symbols"])
     else:
@@ -34,30 +37,35 @@ def run_scan(market: str | None = None, dry_run: bool = False) -> int:
 
     print(f"\nScanning {total_symbols} symbols across {'all markets' if not market else market}...\n")
 
-    # Run scanner
     signals = scan_market(market)
 
-    # Print report
     report = format_scan_report(signals)
     print(f"\n{'='*60}")
     print(report)
     print(f"{'='*60}\n")
 
     if dry_run:
-        print("[DRY RUN] Skipping alerts and journal logging.")
+        print("[DRY RUN] Skipping alerts, journal, and paper trades.")
         return len(signals)
 
-    # Send alerts for each signal
+    # Update Obsidian watchlist with current signals
+    update_obsidian_watchlist(signals)
+
     for signal, position in signals:
         if position.approved:
             send_alert(signal, position)
             log_signal_to_journal(signal, position)
+            if paper:
+                open_paper_trade(signal, position)
         else:
             print(f"[main] Skipping {signal.symbol}: {position.rejection_reason}")
 
-    # Send scan summary
     send_scan_summary(total_symbols, len(signals))
     log_scan_summary(total_symbols, signals)
+
+    if paper and signals:
+        print(f"\n[paper] {sum(1 for s, p in signals if p.approved)} paper trade(s) opened.")
+        print_summary()
 
     return len(signals)
 
@@ -67,14 +75,37 @@ def main():
     parser.add_argument("--scan", action="store_true", help="Run market scanner")
     parser.add_argument("--market", type=str, choices=["crypto", "forex", "gold"], help="Scan specific market")
     parser.add_argument("--dry-run", action="store_true", help="Scan without sending alerts or logging")
+    parser.add_argument("--paper", action="store_true", help="Auto-open paper trades for all signals")
+    parser.add_argument("--status", action="store_true", help="Show paper trading P&L summary")
+    parser.add_argument("--close", nargs=2, metavar=("TRADE_ID", "EXIT_PRICE"),
+                        help="Close a paper trade: --close <id> <price>")
+    parser.add_argument("--reason", type=str, default="closed",
+                        choices=["sl_hit", "tp1_hit", "tp2_hit", "tp3_hit", "closed"],
+                        help="Reason for closing (used with --close)")
+    parser.add_argument("--notes", type=str, default="", help="Notes for closing a trade")
 
     args = parser.parse_args()
+
+    if args.status:
+        print_summary()
+        return
+
+    if args.close:
+        trade_id, exit_price_str = args.close
+        try:
+            exit_price = float(exit_price_str)
+        except ValueError:
+            print(f"Invalid exit price: {exit_price_str}")
+            sys.exit(1)
+        close_paper_trade(trade_id, exit_price, args.reason, args.notes)
+        print_summary()
+        return
 
     if not args.scan:
         parser.print_help()
         sys.exit(1)
 
-    run_scan(market=args.market, dry_run=args.dry_run)
+    run_scan(market=args.market, dry_run=args.dry_run, paper=args.paper)
 
 
 if __name__ == "__main__":

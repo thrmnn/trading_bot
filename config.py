@@ -21,11 +21,14 @@ EXCHANGES = {
 WATCHLIST = {
     "crypto": {
         "exchange": "binance",
-        "symbols": ["BTC/USDT", "ETH/USDT", "SOL/USDT", "AVAX/USDT", "LINK/USDT"],
+        "symbols": [
+            "BTC/USDT", "ETH/USDT", "SOL/USDT", "AVAX/USDT", "LINK/USDT",
+            "BNB/USDT", "ARB/USDT", "OP/USDT", "MATIC/USDT", "INJ/USDT",
+        ],
     },
     "forex": {
         "exchange": "kraken",
-        "symbols": ["EUR/USD", "GBP/USD"],
+        "symbols": ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD"],
     },
     "gold": {
         "exchange": "binance",  # exchange unused — gold fetched via yfinance
