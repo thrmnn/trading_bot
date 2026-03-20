@@ -10,3 +10,8 @@ build/
 *.key
 *.pem
 credentials/
+
+# Runtime state files
+paper/paper_trades.json
+risk/drawdown_state.json
+bot/alert_state.json
