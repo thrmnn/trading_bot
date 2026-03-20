@@ -15,3 +15,6 @@ credentials/
 paper/paper_trades.json
 risk/drawdown_state.json
 bot/alert_state.json
+
+# Logs
+logs/
