@@ -78,6 +78,10 @@ DRAWDOWN_PEAK_THRESHOLD = 0.08 # 8% drawdown from equity peak → quarter sizing
 MAX_SIGNALS_PER_SYMBOL_PER_DAY = 1
 PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1, TP2, TP3
 
+# --- Correlation Guard ---
+MAX_CORRELATION = float(os.getenv("MAX_CORRELATION", "0.7"))
+CORRELATION_LOOKBACK_DAYS = int(os.getenv("CORRELATION_LOOKBACK_DAYS", "30"))
+
 # --- Scoring ---
 MIN_SETUP_SCORE = 65  # Minimum score to generate a signal (0-100)
 

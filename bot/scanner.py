@@ -9,10 +9,12 @@ from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy
 from strategy.rsi_divergence import RSIDivergenceStrategy
 from risk.manager import RiskManager, PositionSize
+from risk.correlation import CorrelationGuard
 from config import (
     WATCHLIST, TIMEFRAMES, MIN_SETUP_SCORE,
-    STRATEGY_MIN_SCORES, MIN_CONFLUENCE, MAX_CRYPTO_SIGNALS_PER_SCAN,
+    STRATEGY_MIN_SCORES, MIN_CONFLUENCE,
 )
+from paper.tracker import get_open_trades
 import pandas as pd
 
 
@@ -149,17 +151,12 @@ def scan_market(market_type: str | None = None) -> list[tuple[Signal, PositionSi
             else:
                 print("no setup")
 
-    # Correlation guard: if too many crypto signals, keep only top-scoring ones
-    crypto_signals = [(s, p) for s, p in all_signals if "/" in s.symbol and "USD" in s.symbol and not any(fx in s.symbol for fx in ["EUR", "GBP", "JPY", "AUD"])]
-    non_crypto = [(s, p) for s, p in all_signals if (s, p) not in crypto_signals]
-
-    if len(crypto_signals) > MAX_CRYPTO_SIGNALS_PER_SCAN:
-        crypto_signals.sort(key=lambda x: x[0].score, reverse=True)
-        dropped = crypto_signals[MAX_CRYPTO_SIGNALS_PER_SCAN:]
-        crypto_signals = crypto_signals[:MAX_CRYPTO_SIGNALS_PER_SCAN]
-        for s, _ in dropped:
-            print(f"  [corr] {s.symbol} dropped — correlation cap ({MAX_CRYPTO_SIGNALS_PER_SCAN} crypto max)")
-        all_signals = non_crypto + crypto_signals
+    # Correlation guard: filter signals correlated with open positions or each other
+    corr_guard = CorrelationGuard()
+    open_positions = get_open_trades()
+    all_signals, rejected = corr_guard.filter_signals(all_signals, open_positions)
+    for rej in rejected:
+        print(f"  [corr] {rej.symbol} rejected — {rej.reason}")
 
     # Sort by score descending
     all_signals.sort(key=lambda x: x[0].score, reverse=True)

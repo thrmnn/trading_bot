@@ -14,6 +14,7 @@ credentials/
 # Runtime state files
 paper/paper_trades.json
 risk/drawdown_state.json
+risk/correlation_cache.json
 bot/alert_state.json
 
 # Logs
