@@ -70,6 +70,13 @@ MAX_CONCURRENT_POSITIONS = 4
 MIN_RR_RATIO = 3.0  # Minimum reward:risk ratio
 MAX_LEVERAGE = {"crypto": 5, "forex": 10, "gold": 5}
 
+# --- Drawdown & Safety ---
+MAX_DAILY_LOSS = 0.03          # 3% daily loss → halt trading
+MAX_CONSECUTIVE_LOSSES = 3     # After 3 in a row → half sizing
+DRAWDOWN_PEAK_THRESHOLD = 0.08 # 8% drawdown from equity peak → quarter sizing
+MAX_SIGNALS_PER_SYMBOL_PER_DAY = 1
+PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1, TP2, TP3
+
 # --- Scoring ---
 MIN_SETUP_SCORE = 65  # Minimum score to generate a signal (0-100)
 

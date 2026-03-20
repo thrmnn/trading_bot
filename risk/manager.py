@@ -12,6 +12,7 @@ from config import (
     MIN_RR_RATIO,
     MAX_LEVERAGE,
 )
+from risk.drawdown import DrawdownGuard
 from strategy.base import Signal
 
 
@@ -48,6 +49,7 @@ class RiskManager:
         self.account_balance = account_balance
         self.open_risk = open_risk  # Current total risk as decimal (e.g., 0.03 = 3%)
         self.open_positions = open_positions
+        self.drawdown = DrawdownGuard()
 
     def calculate_position(
         self,
@@ -66,6 +68,18 @@ class RiskManager:
             PositionSize with calculated size and approval status.
         """
         risk_pct = risk_pct or MAX_RISK_PER_TRADE
+
+        # Drawdown circuit-breaker
+        halted, halt_reason = self.drawdown.is_halted()
+        if halted:
+            return PositionSize(
+                units=0, risk_amount=0, risk_pct=0, leverage_suggested=0,
+                approved=False,
+                rejection_reason=f"HALTED — {halt_reason}",
+            )
+
+        # Apply drawdown sizing multiplier
+        risk_pct *= self.drawdown.sizing_multiplier()
 
         # Pre-flight checks
         if signal.rr_ratio < MIN_RR_RATIO:
