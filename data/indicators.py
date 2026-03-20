@@ -70,6 +70,17 @@ def is_downtrend(df: pd.DataFrame) -> bool:
     )
 
 
+def is_trending(df: pd.DataFrame, lookback: int = 10) -> bool:
+    """Returns True if market is trending (not choppy/ranging).
+    Uses ATR expansion and EMA slope as proxies."""
+    latest = df.iloc[-1]
+    # ATR must be at or above its average (not contracting)
+    atr_ok = latest["atr_ratio"] >= 0.85
+    # EMA 50 slope must have meaningful angle
+    slope_ok = abs(latest["ema_50_slope"]) >= 0.15
+    return atr_ok and slope_ok
+
+
 def detect_compression(df: pd.DataFrame, lookback: int = 4) -> bool:
     """Detect volatility compression (ATR squeeze)."""
     latest = df.iloc[-1]

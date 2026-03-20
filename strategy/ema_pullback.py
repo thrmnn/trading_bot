@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from data.indicators import is_uptrend, is_downtrend
+from data.indicators import is_uptrend, is_downtrend, is_trending
 from strategy.base import Strategy, Signal
 
 
@@ -19,6 +19,8 @@ class EMAPullbackStrategy(Strategy):
 
     def scan(self, df: pd.DataFrame, symbol: str, timeframe: str) -> Signal | None:
         if len(df) < 200:
+            return None
+        if not is_trending(df):  # Skip choppy markets
             return None
 
         latest = df.iloc[-1]
@@ -42,8 +44,9 @@ class EMAPullbackStrategy(Strategy):
         self, df: pd.DataFrame, latest: pd.Series, prev: pd.Series, symbol: str, timeframe: str
     ) -> Signal | None:
         """Check for a bullish pullback to EMA in an uptrend."""
-        touched_ema20 = prev["low"] <= prev["ema_20"] * 1.002
-        touched_ema50 = prev["low"] <= prev["ema_50"] * 1.002
+        pullback_window = df.iloc[-6:-1]
+        touched_ema20 = (pullback_window["low"] <= pullback_window["ema_20"] * 1.002).any()
+        touched_ema50 = (pullback_window["low"] <= pullback_window["ema_50"] * 1.002).any()
 
         if not (touched_ema20 or touched_ema50):
             return None
@@ -72,10 +75,11 @@ class EMAPullbackStrategy(Strategy):
             return None
 
         # Calculate levels
-        ema_ref = latest["ema_50"] if touched_ema50 else latest["ema_20"]
         atr = latest["atr"]
         entry = latest["close"]
-        stop_loss = ema_ref - atr
+        # Use the lowest low of the pullback window as the structural stop
+        swing_low = pullback_window["low"].min()
+        stop_loss = swing_low - atr * 0.3
         risk = entry - stop_loss
 
         # Find previous swing high for TP1
@@ -110,8 +114,9 @@ class EMAPullbackStrategy(Strategy):
         self, df: pd.DataFrame, latest: pd.Series, prev: pd.Series, symbol: str, timeframe: str
     ) -> Signal | None:
         """Check for a bearish pullback to EMA in a downtrend."""
-        touched_ema20 = prev["high"] >= prev["ema_20"] * 0.998
-        touched_ema50 = prev["high"] >= prev["ema_50"] * 0.998
+        pullback_window = df.iloc[-6:-1]
+        touched_ema20 = (pullback_window["high"] >= pullback_window["ema_20"] * 0.998).any()
+        touched_ema50 = (pullback_window["high"] >= pullback_window["ema_50"] * 0.998).any()
 
         if not (touched_ema20 or touched_ema50):
             return None
@@ -134,10 +139,11 @@ class EMAPullbackStrategy(Strategy):
         if score < 65:
             return None
 
-        ema_ref = latest["ema_50"] if touched_ema50 else latest["ema_20"]
         atr = latest["atr"]
         entry = latest["close"]
-        stop_loss = ema_ref + atr
+        # Use the highest high of the pullback window as the structural stop
+        swing_high = pullback_window["high"].max()
+        stop_loss = swing_high + atr * 0.3
         risk = stop_loss - entry
 
         recent_lows = df["low"].iloc[-20:-1]
