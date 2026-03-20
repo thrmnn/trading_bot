@@ -50,6 +50,21 @@ def add_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def daily_bias(df_daily: pd.DataFrame) -> str:
+    """Returns "bullish", "bearish", or "neutral" based on daily EMA alignment.
+
+    df_daily must have ema_50 and ema_200 columns (run add_all_indicators first).
+    """
+    if len(df_daily) < 10:
+        return "neutral"
+    latest = df_daily.iloc[-1]
+    if latest["close"] > latest["ema_50"] and latest["ema_50"] > latest["ema_200"]:
+        return "bullish"
+    elif latest["close"] < latest["ema_50"] and latest["ema_50"] < latest["ema_200"]:
+        return "bearish"
+    return "neutral"
+
+
 def is_uptrend(df: pd.DataFrame) -> bool:
     """Check if the market is in an uptrend based on EMA alignment."""
     latest = df.iloc[-1]

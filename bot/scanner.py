@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from data.fetcher import fetch_ohlcv
-from data.indicators import add_all_indicators
+from data.indicators import add_all_indicators, daily_bias
 from strategy.base import Signal
 from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy
@@ -34,6 +34,15 @@ def scan_symbol(
     try:
         df = fetch_ohlcv(exchange_id, symbol, tf)
         df = add_all_indicators(df)
+
+        # HTF confirmation
+        try:
+            df_daily = fetch_ohlcv(exchange_id, symbol, "1d", limit=300)
+            df_daily = add_all_indicators(df_daily)
+            bias = daily_bias(df_daily)
+        except Exception:
+            bias = "neutral"
+
     except Exception as e:
         print(f"[scanner] Error processing {symbol}: {e}")
         return results
@@ -43,6 +52,16 @@ def scan_symbol(
     for strategy in STRATEGIES:
         signal = strategy.scan(df, symbol, tf)
         if signal and signal.score >= MIN_SETUP_SCORE:
+            # HTF filter
+            if bias == "bullish" and signal.direction == "short":
+                print(f"  [htf] {symbol} short skipped — daily bias is bullish")
+                continue
+            if bias == "bearish" and signal.direction == "long":
+                print(f"  [htf] {symbol} long skipped — daily bias is bearish")
+                continue
+            if bias == "neutral":
+                signal = signal  # Could reduce score here in future
+
             position = risk_mgr.calculate_position(signal, market_type)
             results.append((signal, position))
 
