@@ -1,7 +1,7 @@
 .PHONY: test scan backtest status monitor
 
 test:
-	.venv/bin/pytest tests/ -v --tb=short 2>&1
+	.venv/bin/python -m pytest tests/ -v --tb=short 2>&1
 
 scan:
 	.venv/bin/python main.py --scan --dry-run
