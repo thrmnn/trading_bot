@@ -62,6 +62,12 @@ INDICATORS = {
     "volume_ma_period": 20,
 }
 
+# --- Execution Settings ---
+LIVE_EXECUTION_ENABLED = os.getenv("LIVE_EXECUTION_ENABLED", "false").lower() == "true"
+TESTNET_MODE = os.getenv("TESTNET_MODE", "true").lower() == "true"
+EXCHANGE_ID = os.getenv("EXCHANGE_ID", "binance")
+MAX_ORDER_VALUE = float(os.getenv("MAX_ORDER_VALUE", "500"))
+
 # --- Risk Parameters ---
 ACCOUNT_BALANCE = float(os.getenv("ACCOUNT_BALANCE", "7500"))
 MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "0.015"))  # 1.5%

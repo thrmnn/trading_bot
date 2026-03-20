@@ -5,8 +5,10 @@ Usage:
     python main.py --scan --market crypto   # Scan crypto only
     python main.py --scan --dry-run    # Scan without sending alerts or logging
     python main.py --scan --paper      # Scan + auto-open paper trades for all signals
+    python main.py --scan --execute    # Scan + execute approved signals on exchange
     python main.py --status            # Show paper trading P&L summary
     python main.py --close <trade_id> <exit_price> [--reason sl_hit|tp1_hit|tp2_hit|tp3_hit]
+    python main.py --kill              # Emergency shutdown: cancel all orders & close all positions
 """
 
 from __future__ import annotations
@@ -22,12 +24,22 @@ from paper.tracker import open_paper_trade, close_paper_trade, print_summary
 from config import WATCHLIST
 
 
-def run_scan(market: str | None = None, dry_run: bool = False, paper: bool = False) -> int:
+def run_scan(
+    market: str | None = None,
+    dry_run: bool = False,
+    paper: bool = False,
+    execute: bool = False,
+) -> int:
     """Run the market scanner and process results."""
     print("=" * 60)
     print("  TRADING SIGNAL BOT — Pre-Market Scan")
     if paper:
         print("  [PAPER TRADE MODE]")
+    if execute:
+        from config import LIVE_EXECUTION_ENABLED, TESTNET_MODE
+        mode_label = "LIVE" if LIVE_EXECUTION_ENABLED else "DRY RUN"
+        net_label = "TESTNET" if TESTNET_MODE else "MAINNET"
+        print(f"  [EXECUTE MODE — {mode_label} / {net_label}]")
     print("=" * 60)
 
     from risk.drawdown import DrawdownGuard
@@ -66,12 +78,24 @@ def run_scan(market: str | None = None, dry_run: bool = False, paper: bool = Fal
     # Update Obsidian watchlist with current signals
     update_obsidian_watchlist(signals)
 
+    # Initialize executor if --execute is requested
+    executor = None
+    if execute:
+        from bot.executor import ExchangeExecutor
+        executor = ExchangeExecutor()
+
+    execution_results = []
+
     for signal, position in signals:
         if position.approved:
             send_alert(signal, position)
             log_signal_to_journal(signal, position)
             if paper:
                 open_paper_trade(signal, position)
+            if execute and executor is not None:
+                result = executor.execute_signal(signal, position)
+                execution_results.append(result)
+                print(f"\n{result}")
         else:
             print(f"[main] Skipping {signal.symbol}: {position.rejection_reason}")
 
@@ -81,6 +105,12 @@ def run_scan(market: str | None = None, dry_run: bool = False, paper: bool = Fal
     if paper and signals:
         print(f"\n[paper] {sum(1 for s, p in signals if p.approved)} paper trade(s) opened.")
         print_summary()
+
+    if execute and execution_results:
+        placed = sum(1 for r in execution_results if r.status in ("placed", "filled"))
+        dry = sum(1 for r in execution_results if r.status == "dry_run")
+        failed = sum(1 for r in execution_results if r.status == "failed")
+        print(f"\n[execute] Results: {placed} placed, {dry} dry-run, {failed} failed")
 
     return len(signals)
 
@@ -98,8 +128,28 @@ def main():
                         choices=["sl_hit", "tp1_hit", "tp2_hit", "tp3_hit", "closed"],
                         help="Reason for closing (used with --close)")
     parser.add_argument("--notes", type=str, default="", help="Notes for closing a trade")
+    parser.add_argument("--execute", action="store_true",
+                        help="Execute approved signals on exchange (requires --scan)")
+    parser.add_argument("--kill", action="store_true",
+                        help="Emergency shutdown: cancel all orders and close all positions")
 
     args = parser.parse_args()
+
+    if args.kill:
+        from bot.executor import ExchangeExecutor
+        print("=" * 60)
+        print("  EMERGENCY SHUTDOWN")
+        print("=" * 60)
+        executor = ExchangeExecutor()
+        summary = executor.emergency_shutdown()
+        for symbol, result in summary.items():
+            cancelled = result["orders_cancelled"]
+            closed = result["position_closed"]
+            errors = result["errors"]
+            if cancelled > 0 or closed or errors:
+                print(f"  {symbol}: cancelled={cancelled} closed={closed} errors={errors}")
+        print("Shutdown complete.")
+        return
 
     if args.status:
         from risk.drawdown import DrawdownGuard
@@ -127,7 +177,7 @@ def main():
         parser.print_help()
         sys.exit(1)
 
-    run_scan(market=args.market, dry_run=args.dry_run, paper=args.paper)
+    run_scan(market=args.market, dry_run=args.dry_run, paper=args.paper, execute=args.execute)
 
 
 if __name__ == "__main__":
