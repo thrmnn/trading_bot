@@ -4,6 +4,8 @@ Usage:
     python backtest/run.py                    # Backtest all symbols
     python backtest/run.py --symbol BTC/USDT  # Single symbol
     python backtest/run.py --days 180          # Last 180 days only
+    python backtest/run.py --optimize          # Walk-forward optimization
+    python backtest/run.py --optimize --symbols BTC/USDT ETH/USDT
 """
 
 from __future__ import annotations
@@ -24,8 +26,39 @@ def main():
     parser.add_argument("--market", type=str, choices=["crypto", "forex", "gold"])
     parser.add_argument("--days", type=int, default=365, help="Lookback days (default: 365)")
     parser.add_argument("--min-score", type=int, default=65, help="Min signal score (default: 65)")
+
+    # Walk-forward optimization flags
+    parser.add_argument("--optimize", action="store_true", help="Run walk-forward parameter optimization")
+    parser.add_argument("--symbols", nargs="+", default=["BTC/USDT", "ETH/USDT", "SOL/USDT"],
+                        help="Symbols for optimization (default: BTC/USDT ETH/USDT SOL/USDT)")
+    parser.add_argument("--train-days", type=int, default=180, help="Training window in days (default: 180)")
+    parser.add_argument("--test-days", type=int, default=60, help="Test window in days (default: 60)")
+    parser.add_argument("--windows", type=int, default=3, help="Number of walk-forward windows (default: 3)")
+    parser.add_argument("--export", type=str, default=None, help="Export optimization report to markdown file")
+
     args = parser.parse_args()
 
+    # --- Walk-forward optimization mode ---
+    if args.optimize:
+        from backtest.optimizer import WalkForwardOptimizer
+
+        print("[optimizer] Starting walk-forward optimization...")
+        print(f"[optimizer] Symbols: {args.symbols}")
+        print(f"[optimizer] Windows: {args.windows} (train={args.train_days}d / test={args.test_days}d)")
+
+        optimizer = WalkForwardOptimizer(
+            symbols=args.symbols,
+            train_days=args.train_days,
+            test_days=args.test_days,
+            n_windows=args.windows,
+        )
+        result = optimizer.optimize()
+
+        export_path = args.export or "backtest/optimization_report.md"
+        optimizer.export_report(result, export_path)
+        return
+
+    # --- Standard backtest mode ---
     all_trades = []
 
     if args.symbol:
