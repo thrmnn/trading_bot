@@ -1,0 +1,9 @@
+{
+  "equity_peak": 7500.0,
+  "current_equity": 7500.0,
+  "daily_pnl": 0.0,
+  "daily_pnl_date": "2026-03-20",
+  "consecutive_losses": 0,
+  "halted_today": false,
+  "halt_date": ""
+}
