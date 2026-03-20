@@ -1,0 +1,54 @@
+"""Run backtests from CLI.
+
+Usage:
+    python backtest/run.py                    # Backtest all symbols
+    python backtest/run.py --symbol BTC/USDT  # Single symbol
+    python backtest/run.py --days 180          # Last 180 days only
+"""
+
+from __future__ import annotations
+
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import argparse
+from backtest.engine import run_backtest
+from backtest.report import print_report
+from config import WATCHLIST
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Trading Bot Backtest")
+    parser.add_argument("--symbol", type=str, help="Single symbol to backtest (e.g. BTC/USDT)")
+    parser.add_argument("--market", type=str, choices=["crypto", "forex", "gold"])
+    parser.add_argument("--days", type=int, default=365, help="Lookback days (default: 365)")
+    parser.add_argument("--min-score", type=int, default=65, help="Min signal score (default: 65)")
+    args = parser.parse_args()
+
+    all_trades = []
+
+    if args.symbol:
+        # Find exchange for this symbol
+        exchange_id = "binance"
+        for mtype, config in WATCHLIST.items():
+            if args.symbol in config["symbols"]:
+                exchange_id = config["exchange"]
+                break
+        trades = run_backtest(args.symbol, exchange_id, lookback_days=args.days, min_score=args.min_score)
+        all_trades.extend(trades)
+        print_report(trades, args.symbol)
+    else:
+        # All symbols
+        markets = WATCHLIST if not args.market else {args.market: WATCHLIST[args.market]}
+        for mtype, config in markets.items():
+            print(f"\n[backtest] === {mtype.upper()} ===")
+            for symbol in config["symbols"]:
+                trades = run_backtest(symbol, config["exchange"], lookback_days=args.days, min_score=args.min_score)
+                all_trades.extend(trades)
+
+        if all_trades:
+            print_report(all_trades, "ALL SYMBOLS")
+
+if __name__ == "__main__":
+    main()
