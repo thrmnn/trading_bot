@@ -7,6 +7,7 @@ from data.indicators import add_all_indicators
 from strategy.base import Signal
 from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy
+from strategy.rsi_divergence import RSIDivergenceStrategy
 from risk.manager import RiskManager, PositionSize
 from config import WATCHLIST, TIMEFRAMES, MIN_SETUP_SCORE
 
@@ -15,6 +16,7 @@ from config import WATCHLIST, TIMEFRAMES, MIN_SETUP_SCORE
 STRATEGIES = [
     EMAPullbackStrategy(),
     BreakoutRetestStrategy(),
+    RSIDivergenceStrategy(),
 ]
 
 
