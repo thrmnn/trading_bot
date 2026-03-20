@@ -1,3 +1,13 @@
+[project]
+name = "trading-bot"
+version = "1.0.0"
+description = "Multi-asset signal-generation trading bot with paper trading, backtesting, and web dashboard"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
 [tool.ruff]
 line-length = 120
 target-version = "py312"

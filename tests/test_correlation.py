@@ -1,6 +1,5 @@
 """Tests for the portfolio correlation guard."""
 
-import sys
 import os
 import time
 from unittest.mock import patch, MagicMock
@@ -8,8 +7,6 @@ from unittest.mock import patch, MagicMock
 import numpy as np
 import pandas as pd
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from strategy.base import Signal
 from risk.manager import PositionSize

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 
 from strategy.base import Signal
 from risk.manager import PositionSize
+from config import OBSIDIAN_JOURNAL_PATH
 
-WATCHLIST_PATH = (
-    "/mnt/c/Users/theoh/OneDrive/Documents/Obsidian Vaults/"
-    "Ob_Perso_Vault/Areas/Swing Trading/Watchlist/Active-Watchlist.md"
+WATCHLIST_PATH = os.path.join(
+    os.path.dirname(OBSIDIAN_JOURNAL_PATH),
+    "Watchlist", "Active-Watchlist.md"
 )
 
 

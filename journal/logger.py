@@ -5,9 +5,12 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
+from bot.log import get_logger
 from config import OBSIDIAN_JOURNAL_PATH
 from strategy.base import Signal
 from risk.manager import PositionSize
+
+_logger = get_logger(__name__)
 
 
 def log_signal_to_journal(signal: Signal, position: PositionSize) -> bool:
@@ -31,9 +34,9 @@ def log_signal_to_journal(signal: Signal, position: PositionSize) -> bool:
 |---|---|
 | Entry | ${signal.entry:,.2f} |
 | Stop Loss | ${signal.stop_loss:,.2f} |
-| TP1 (50%) | ${signal.tp1:,.2f} |
-| TP2 (30%) | ${signal.tp2:,.2f} |
-| TP3 (20%) | ${signal.tp3:,.2f} |
+| TP1 (40%) | ${signal.tp1:,.2f} |
+| TP2 (35%) | ${signal.tp2:,.2f} |
+| TP3 (25%) | ${signal.tp3:,.2f} |
 
 **Position:** {position.units:.4f} units | Risk: ${position.risk_amount:.2f} ({position.risk_pct:.1%}) | R:R 1:{signal.rr_ratio:.1f}
 
@@ -56,10 +59,10 @@ def log_signal_to_journal(signal: Signal, position: PositionSize) -> bool:
         with open(month_file, "a") as f:
             f.write(entry)
 
-        print(f"[journal] Signal logged to {month_file}")
+        _logger.info("Signal logged to %s", month_file)
         return True
     except Exception as e:
-        print(f"[journal] Error logging signal: {e}")
+        _logger.error("Error logging signal: %s", e)
         return False
 
 
@@ -95,8 +98,8 @@ def log_scan_summary(total_symbols: int, signals: list[tuple[Signal, PositionSiz
         with open(month_file, "a") as f:
             f.write(summary)
 
-        print(f"[journal] Scan summary logged to {month_file}")
+        _logger.info("Scan summary logged to %s", month_file)
         return True
     except Exception as e:
-        print(f"[journal] Error logging scan summary: {e}")
+        _logger.error("Error logging scan summary: %s", e)
         return False

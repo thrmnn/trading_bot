@@ -1,12 +1,9 @@
 """Tests for per-strategy rolling performance tracker."""
 import json
 import os
-import sys
 import tempfile
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from risk.strategy_tracker import StrategyTracker, StrategyStats
 

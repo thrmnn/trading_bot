@@ -77,12 +77,19 @@ MIN_RR_RATIO = 3.0  # Minimum reward:risk ratio
 PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1: 40%, TP2: 35%, TP3: 25%
 MAX_LEVERAGE = {"crypto": 5, "forex": 10, "gold": 5}
 
+# --- Fee & Slippage Model ---
+FEE_RATE = {"crypto": 0.001, "forex": 0.0002, "gold": 0.0003}  # one-way rates
+SLIPPAGE_RATE = {"crypto": 0.001, "forex": 0.0001, "gold": 0.0002}  # one-way rates
+
 # --- Drawdown & Safety ---
 MAX_DAILY_LOSS = 0.03          # 3% daily loss → halt trading
 MAX_CONSECUTIVE_LOSSES = 3     # After 3 in a row → half sizing
 DRAWDOWN_PEAK_THRESHOLD = 0.08 # 8% drawdown from equity peak → quarter sizing
 MAX_SIGNALS_PER_SYMBOL_PER_DAY = 1
-PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1, TP2, TP3
+MAX_CANDLES_OPEN = int(os.getenv("MAX_CANDLES_OPEN", "60"))  # ~10 days on 4h
+
+# --- Alert Deduplication ---
+ALERT_DEDUP_HOURS = int(os.getenv("ALERT_DEDUP_HOURS", "8"))
 
 # --- Correlation Guard ---
 MAX_CORRELATION = float(os.getenv("MAX_CORRELATION", "0.7"))

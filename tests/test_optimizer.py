@@ -1,9 +1,6 @@
 """Tests for walk-forward parameter optimizer."""
 
-import sys
 import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-
 from datetime import datetime, date, timedelta
 from unittest.mock import patch, MagicMock
 

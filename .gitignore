@@ -17,6 +17,12 @@ risk/drawdown_state.json
 risk/correlation_cache.json
 risk/strategy_state.json
 bot/alert_state.json
+bot/execution_state.json
+
+# File locking artifacts
+*.lock
+*.bak
+*.tmp
 
 # Logs
 logs/

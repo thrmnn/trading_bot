@@ -12,9 +12,14 @@ import os
 import statistics
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+_price_cache: dict[str, float] = {}
+_price_cache_time: float = 0.0
+_PRICE_CACHE_TTL = 30  # seconds
 
 # ── ANSI helpers ──────────────────────────────────────────────────────────────
 RESET  = "\033[0m"
@@ -123,24 +128,49 @@ def load_config():
 
 
 def fetch_live_prices(symbols):
-    if not symbols: return {}
+    """Fetch current prices using ticker API with caching and parallel fetches."""
+    global _price_cache, _price_cache_time
+
+    if not symbols:
+        return {}
+
+    # Return cached prices if still fresh
+    if _price_cache and (time.time() - _price_cache_time) < _PRICE_CACHE_TTL:
+        cached = {s: _price_cache[s] for s in symbols if s in _price_cache}
+        if len(cached) == len(symbols):
+            return cached
+
     prices = {}
     try:
-        from data.fetcher import fetch_ohlcv
+        from data.fetcher import fetch_ticker
         from config import WATCHLIST
         sym_exchange = {}
         for mtype, cfg in WATCHLIST.items():
             for s in cfg["symbols"]:
                 sym_exchange[s] = cfg["exchange"]
-        for sym in symbols:
-            try:
-                exchange = sym_exchange.get(sym, "binance")
-                df = fetch_ohlcv(exchange, sym, "1h", limit=2)
-                prices[sym] = float(df.iloc[-1]["close"])
-            except Exception:
-                pass
+
+        def _fetch_one(sym):
+            exchange = sym_exchange.get(sym, "binance")
+            ticker = fetch_ticker(exchange, sym)
+            return sym, float(ticker.get("last", 0) or ticker.get("close", 0))
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            futures = {pool.submit(_fetch_one, sym): sym for sym in symbols}
+            for future in as_completed(futures):
+                try:
+                    sym, price = future.result()
+                    if price > 0:
+                        prices[sym] = price
+                except Exception:
+                    pass
     except Exception:
         pass
+
+    # Update cache
+    if prices:
+        _price_cache.update(prices)
+        _price_cache_time = time.time()
+
     return prices
 
 

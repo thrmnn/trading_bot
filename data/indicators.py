@@ -79,8 +79,8 @@ def add_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["atr_ratio"] = df["atr"] / df["atr_ma"]
 
     # EMA slopes (for trend direction)
-    df["ema_20_slope"] = df["ema_20"].diff(3) / df["ema_20"].shift(3) * 100
-    df["ema_50_slope"] = df["ema_50"].diff(5) / df["ema_50"].shift(5) * 100
+    df["ema_20_slope"] = df["ema_20"].diff(3) / df["ema_20"].shift(3).replace(0, np.nan) * 100
+    df["ema_50_slope"] = df["ema_50"].diff(5) / df["ema_50"].shift(5).replace(0, np.nan) * 100
 
     return df
 

@@ -5,7 +5,10 @@ from __future__ import annotations
 import ccxt
 import pandas as pd
 
+from bot.log import get_logger
 from config import EXCHANGES, CANDLE_LIMIT, YFINANCE_SYMBOLS
+
+logger = get_logger(__name__)
 
 
 def get_exchange(exchange_id: str) -> ccxt.Exchange:
@@ -95,7 +98,7 @@ def fetch_multi_tf(
         try:
             result[tf] = fetch_ohlcv(exchange_id, symbol, tf)
         except Exception as e:
-            print(f"[fetcher] Failed {symbol} {tf}: {e}")
+            logger.error("Failed %s %s: %s", symbol, tf, e)
     return result
 
 
@@ -117,5 +120,5 @@ def fetch_multiple(
         try:
             results[symbol] = fetch_ohlcv(exchange_id, symbol, timeframe, limit)
         except Exception as e:
-            print(f"[fetcher] Error fetching {symbol}: {e}")
+            logger.error("Error fetching %s: %s", symbol, e)
     return results

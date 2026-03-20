@@ -1,7 +1,5 @@
 """Smoke test for backtest engine — verifies it runs and produces sane output."""
 import pytest
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 
 def test_backtest_runs_without_error():

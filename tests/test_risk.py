@@ -1,7 +1,6 @@
 """Tests for risk management."""
+import os
 import pytest
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from risk.manager import RiskManager
 from strategy.base import Signal

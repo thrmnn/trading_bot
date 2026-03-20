@@ -7,7 +7,6 @@ try/except with logging.
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -15,6 +14,7 @@ from typing import Literal, Optional
 
 import ccxt
 
+from bot.log import get_logger
 from config import (
     LIVE_EXECUTION_ENABLED,
     TESTNET_MODE,
@@ -26,7 +26,7 @@ from config import (
 from risk.manager import PositionSize
 from strategy.base import Signal
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -111,6 +111,60 @@ class ExchangeExecutor:
         )
 
     # ------------------------------------------------------------------
+    # Market rules & validation
+    # ------------------------------------------------------------------
+
+    def _load_market_rules(self, symbol: str) -> dict:
+        """Load market rules (min amount, precision) from exchange. Cached by CCXT."""
+        try:
+            if not self.exchange.markets:
+                self.exchange.load_markets()
+            market = self.exchange.market(symbol)
+            limits = market.get("limits", {})
+            precision = market.get("precision", {})
+            return {
+                "min_amount": float(limits.get("amount", {}).get("min", 0) or 0),
+                "min_cost": float(limits.get("cost", {}).get("min", 0) or 0),
+                "amount_precision": precision.get("amount", 8),
+                "price_precision": precision.get("price", 8),
+            }
+        except Exception as exc:
+            logger.warning("Could not load market rules for %s: %s", symbol, exc)
+            return {"min_amount": 0, "min_cost": 0, "amount_precision": 8, "price_precision": 8}
+
+    def _round_lot_size(self, units: float, symbol: str) -> float:
+        """Round units to exchange's lot size precision."""
+        try:
+            return float(self.exchange.amount_to_precision(symbol, units))
+        except Exception:
+            return round(units, 8)
+
+    def _validate_order(self, units: float, price: float, symbol: str) -> tuple[bool, str]:
+        """Validate order against exchange minimum requirements."""
+        rules = self._load_market_rules(symbol)
+        if units < rules["min_amount"] and rules["min_amount"] > 0:
+            return False, f"Units {units} below min amount {rules['min_amount']}"
+        notional = units * price
+        if notional < rules["min_cost"] and rules["min_cost"] > 0:
+            return False, f"Notional ${notional:.2f} below min cost ${rules['min_cost']}"
+        return True, ""
+
+    def _place_order_with_retry(self, create_fn, *args, max_retries=3, **kwargs):
+        """Retry order placement on NetworkError/RequestTimeout."""
+        import time
+        for attempt in range(max_retries):
+            try:
+                return create_fn(*args, **kwargs)
+            except (ccxt.NetworkError, ccxt.RequestTimeout) as exc:
+                if attempt < max_retries - 1:
+                    wait = 2 ** attempt
+                    logger.warning("Retry %d/%d for order: %s (waiting %ds)",
+                                   attempt + 1, max_retries, exc, wait)
+                    time.sleep(wait)
+                else:
+                    raise
+
+    # ------------------------------------------------------------------
     # Order execution
     # ------------------------------------------------------------------
 
@@ -129,8 +183,18 @@ class ExchangeExecutor:
             direction=signal.direction,
         )
 
+        # Round lot sizes to exchange precision
+        units = self._round_lot_size(position_size.units, signal.symbol)
+
+        # Validate minimum order size
+        valid, reason = self._validate_order(units, signal.entry, signal.symbol)
+        if not valid:
+            result.status = "failed"
+            result.error = reason
+            return result
+
         # Pre-flight: order value check
-        order_value = position_size.units * signal.entry
+        order_value = units * signal.entry
         if order_value > self.max_order_value:
             msg = (
                 f"Order value ${order_value:,.2f} exceeds max "
@@ -142,9 +206,9 @@ class ExchangeExecutor:
             return result
 
         # Compute partial sizes from the 40/35/25 split
-        tp1_units = round(position_size.units * PARTIAL_EXIT_RATIOS[0], 6)
-        tp2_units = round(position_size.units * PARTIAL_EXIT_RATIOS[1], 6)
-        tp3_units = round(position_size.units * PARTIAL_EXIT_RATIOS[2], 6)
+        tp1_units = self._round_lot_size(units * PARTIAL_EXIT_RATIOS[0], signal.symbol)
+        tp2_units = self._round_lot_size(units * PARTIAL_EXIT_RATIOS[1], signal.symbol)
+        tp3_units = self._round_lot_size(units * PARTIAL_EXIT_RATIOS[2], signal.symbol)
 
         side = "buy" if signal.direction == "long" else "sell"
         tp_side = "sell" if signal.direction == "long" else "buy"
@@ -180,31 +244,41 @@ class ExchangeExecutor:
 
         # --- Live execution ---
         try:
-            # Entry order — limit
-            entry_order = self.exchange.create_limit_order(
-                signal.symbol, side, position_size.units, signal.entry,
+            # Entry order — limit (with retry)
+            entry_order = self._place_order_with_retry(
+                self.exchange.create_limit_order,
+                signal.symbol, side, units, signal.entry,
             )
             result.entry_order_id = str(entry_order.get("id", ""))
             logger.info("Entry order placed: %s", result.entry_order_id)
+
+            # Handle partial fills
+            actual_fill = float(entry_order.get("filled", 0) or units)
+            if actual_fill > 0 and actual_fill != units:
+                logger.info("Partial fill: requested %.6f, filled %.6f", units, actual_fill)
+                fill_ratio = actual_fill / units
+                tp1_units = self._round_lot_size(tp1_units * fill_ratio, signal.symbol)
+                tp2_units = self._round_lot_size(tp2_units * fill_ratio, signal.symbol)
+                tp3_units = self._round_lot_size(tp3_units * fill_ratio, signal.symbol)
         except Exception as exc:
             logger.error("Failed to place entry order: %s", exc)
             result.status = "failed"
             result.error = f"Entry order failed: {exc}"
             return result
 
-        # Stop-loss order
+        # Stop-loss order (with retry)
         try:
-            sl_order = self.exchange.create_order(
+            sl_order = self._place_order_with_retry(
+                self.exchange.create_order,
                 signal.symbol, "stop_market", tp_side,
-                position_size.units, None,
-                params={"stopPrice": signal.stop_loss},
+                units, None,
+                stopPrice=signal.stop_loss,
             )
             result.sl_order_id = str(sl_order.get("id", ""))
             logger.info("SL order placed: %s", result.sl_order_id)
         except Exception as exc:
             logger.error("Failed to place SL order: %s", exc)
             result.sl_order_id = None
-            # Continue — entry is placed, SL failure is not fatal but logged
 
         # Take-profit orders
         tp_levels = [
@@ -214,7 +288,8 @@ class ExchangeExecutor:
         ]
         for tp_name, tp_price, tp_units in tp_levels:
             try:
-                tp_order = self.exchange.create_limit_order(
+                tp_order = self._place_order_with_retry(
+                    self.exchange.create_limit_order,
                     signal.symbol, tp_side, tp_units, tp_price,
                 )
                 order_id = str(tp_order.get("id", ""))

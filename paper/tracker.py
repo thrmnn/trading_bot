@@ -14,6 +14,7 @@ from typing import Literal
 
 from strategy.base import Signal
 from risk.manager import PositionSize
+from utils.filelock import atomic_json_read, atomic_json_write, locked_json_update
 
 PAPER_TRADES_FILE = os.path.join(os.path.dirname(__file__), "paper_trades.json")
 
@@ -64,21 +65,18 @@ class PaperTrade:
 
 
 def _load_trades() -> list[PaperTrade]:
-    if not os.path.exists(PAPER_TRADES_FILE):
-        return []
-    with open(PAPER_TRADES_FILE) as f:
-        raw = json.load(f)
+    """Load trades from JSON file (non-mutating convenience reader)."""
+    raw = atomic_json_read(PAPER_TRADES_FILE, default=[])
     return [PaperTrade(**t) for t in raw]
 
 
 def _save_trades(trades: list[PaperTrade]) -> None:
-    with open(PAPER_TRADES_FILE, "w") as f:
-        json.dump([asdict(t) for t in trades], f, indent=2)
+    """Save trades to JSON file with atomic write."""
+    atomic_json_write(PAPER_TRADES_FILE, [asdict(t) for t in trades])
 
 
 def open_paper_trade(signal: Signal, position: PositionSize) -> PaperTrade:
     """Open a new paper trade from a signal."""
-    trades = _load_trades()
     trade_id = f"{signal.symbol.replace('/', '')}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
     trade = PaperTrade(
@@ -101,35 +99,50 @@ def open_paper_trade(signal: Signal, position: PositionSize) -> PaperTrade:
         units_remaining=position.units,
     )
 
-    trades.append(trade)
-    _save_trades(trades)
+    trade_dict = asdict(trade)
+
+    def update_fn(data: list) -> list:
+        data.append(trade_dict)
+        return data
+
+    locked_json_update(PAPER_TRADES_FILE, update_fn)
     print(f"[paper] Trade opened: {trade_id}")
     return trade
 
 
 def close_paper_trade(trade_id: str, exit_price: float, status: str, notes: str = "") -> PaperTrade | None:
     """Close a paper trade and calculate P&L."""
-    trades = _load_trades()
-    for trade in trades:
-        if trade.id == trade_id:
-            trade.status = status
-            trade.exit_price = exit_price
-            trade.closed_at = datetime.now().isoformat()
-            trade.notes = notes
+    result: list[PaperTrade | None] = [None]
 
-            risk = trade.risk
-            if risk > 0:
-                if trade.direction == "long":
-                    trade.pnl_r = (exit_price - trade.entry) / risk
-                else:
-                    trade.pnl_r = (trade.entry - exit_price) / risk
-                trade.pnl_usd = trade.pnl_r * trade.risk_amount
+    def update_fn(data: list) -> list:
+        for trade_dict in data:
+            if trade_dict["id"] == trade_id:
+                trade_dict["status"] = status
+                trade_dict["exit_price"] = exit_price
+                trade_dict["closed_at"] = datetime.now().isoformat()
+                trade_dict["notes"] = notes
 
-            _save_trades(trades)
-            print(f"[paper] Trade closed: {trade_id} → {trade.result_label()}")
-            return trade
-    print(f"[paper] Trade not found: {trade_id}")
-    return None
+                entry = trade_dict["entry"]
+                stop_loss = trade_dict["stop_loss"]
+                risk = abs(entry - stop_loss)
+                if risk > 0:
+                    if trade_dict["direction"] == "long":
+                        trade_dict["pnl_r"] = (exit_price - entry) / risk
+                    else:
+                        trade_dict["pnl_r"] = (entry - exit_price) / risk
+                    trade_dict["pnl_usd"] = trade_dict["pnl_r"] * trade_dict["risk_amount"]
+
+                result[0] = PaperTrade(**trade_dict)
+                break
+        return data
+
+    locked_json_update(PAPER_TRADES_FILE, update_fn)
+
+    if result[0] is not None:
+        print(f"[paper] Trade closed: {trade_id} → {result[0].result_label()}")
+    else:
+        print(f"[paper] Trade not found: {trade_id}")
+    return result[0]
 
 
 def get_open_trades() -> list[PaperTrade]:
@@ -142,77 +155,116 @@ def get_all_trades() -> list[PaperTrade]:
 
 def record_partial_exit(trade_id: str, tp_level: str, exit_price: float, units_exited: float) -> PaperTrade | None:
     """Record a partial exit at TP1, TP2, or TP3."""
-    trades = _load_trades()
-    for trade in trades:
-        if trade.id == trade_id:
-            risk = trade.risk
-            if risk > 0:
-                if trade.direction == "long":
-                    pnl_r = (exit_price - trade.entry) / risk
+    result: list[PaperTrade | None] = [None]
+
+    def update_fn(data: list) -> list:
+        for trade_dict in data:
+            if trade_dict["id"] == trade_id:
+                entry = trade_dict["entry"]
+                stop_loss = trade_dict["stop_loss"]
+                risk = abs(entry - stop_loss)
+
+                if risk > 0:
+                    if trade_dict["direction"] == "long":
+                        pnl_r = (exit_price - entry) / risk
+                    else:
+                        pnl_r = (entry - exit_price) / risk
+                    pnl_usd = pnl_r * (units_exited * risk)
                 else:
-                    pnl_r = (trade.entry - exit_price) / risk
-                pnl_usd = pnl_r * (units_exited * risk)
+                    pnl_r, pnl_usd = 0, 0
+
+                # Update partial exits log
+                partials = json.loads(trade_dict["partial_exits"])
+                partials.append({
+                    "tp": tp_level, "units": units_exited,
+                    "price": exit_price, "pnl_r": round(pnl_r, 3),
+                    "pnl_usd": round(pnl_usd, 2),
+                    "time": datetime.now().isoformat()
+                })
+                trade_dict["partial_exits"] = json.dumps(partials)
+                trade_dict["units_remaining"] = round(trade_dict["units_remaining"] - units_exited, 6)
+
+                units = trade_dict["units"]
+                trade_dict["pnl_r"] = trade_dict.get("pnl_r", 0) + (pnl_r * (units_exited / units) if units > 0 else 0)
+                trade_dict["pnl_usd"] = trade_dict.get("pnl_usd", 0) + pnl_usd
+
+                # Update status
+                trade_dict["status"] = tp_level + "_hit"
+
+                # If no units remaining, fully close
+                if trade_dict["units_remaining"] <= 0:
+                    trade_dict["closed_at"] = datetime.now().isoformat()
+                    trade_dict["exit_price"] = exit_price
+
+                result[0] = PaperTrade(**trade_dict)
+                break
+        return data
+
+    locked_json_update(PAPER_TRADES_FILE, update_fn)
+
+    if result[0] is not None:
+        trade = result[0]
+        entry = trade.entry
+        stop_loss_orig = trade.stop_loss  # already updated but that's fine for the print
+        risk = trade.risk
+        if risk > 0:
+            if trade.direction == "long":
+                pnl_r = (exit_price - entry) / risk
             else:
-                pnl_r, pnl_usd = 0, 0
-
-            # Update partial exits log
-            partials = json.loads(trade.partial_exits)
-            partials.append({
-                "tp": tp_level, "units": units_exited,
-                "price": exit_price, "pnl_r": round(pnl_r, 3),
-                "pnl_usd": round(pnl_usd, 2),
-                "time": datetime.now().isoformat()
-            })
-            trade.partial_exits = json.dumps(partials)
-            trade.units_remaining = round(trade.units_remaining - units_exited, 6)
-            trade.pnl_r += pnl_r * (units_exited / trade.units) if trade.units > 0 else 0
-            trade.pnl_usd += pnl_usd
-
-            # Update status
-            trade.status = tp_level + "_hit"
-
-            # If no units remaining, fully close
-            if trade.units_remaining <= 0:
-                trade.closed_at = datetime.now().isoformat()
-                trade.exit_price = exit_price
-
-            _save_trades(trades)
-            print(f"[paper] Partial exit recorded: {trade_id} @ {tp_level} — {units_exited:.4f} units @ ${exit_price:,.4f} = {pnl_r:+.2f}R")
-            return trade
-    return None
+                pnl_r = (entry - exit_price) / risk
+        else:
+            pnl_r = 0
+        print(f"[paper] Partial exit recorded: {trade_id} @ {tp_level} — {units_exited:.4f} units @ ${exit_price:,.4f} = {pnl_r:+.2f}R")
+    return result[0]
 
 
 def set_breakeven(trade_id: str) -> PaperTrade | None:
     """Move SL to entry price after TP1 hit."""
-    trades = _load_trades()
-    for trade in trades:
-        if trade.id == trade_id and not trade.breakeven_set:
-            trade.stop_loss = trade.entry
-            trade.breakeven_set = True
-            _save_trades(trades)
-            print(f"[paper] Breakeven set: {trade_id} SL → ${trade.entry:,.4f}")
-            return trade
-    return None
+    result: list[PaperTrade | None] = [None]
+
+    def update_fn(data: list) -> list:
+        for trade_dict in data:
+            if trade_dict["id"] == trade_id and not trade_dict.get("breakeven_set", False):
+                trade_dict["stop_loss"] = trade_dict["entry"]
+                trade_dict["breakeven_set"] = True
+                result[0] = PaperTrade(**trade_dict)
+                break
+        return data
+
+    locked_json_update(PAPER_TRADES_FILE, update_fn)
+
+    if result[0] is not None:
+        print(f"[paper] Breakeven set: {trade_id} SL → ${result[0].entry:,.4f}")
+    return result[0]
 
 
 def update_trailing_sl(trade_id: str, new_sl: float) -> PaperTrade | None:
     """Update the trailing stop loss price."""
-    trades = _load_trades()
-    for trade in trades:
-        if trade.id == trade_id:
-            trade.trailing_active = True
-            old_sl = trade.trailing_sl
-            # Only move SL in favorable direction
-            if trade.direction == "long" and new_sl > trade.stop_loss:
-                trade.trailing_sl = new_sl
-                trade.stop_loss = new_sl
-            elif trade.direction == "short" and new_sl < trade.stop_loss:
-                trade.trailing_sl = new_sl
-                trade.stop_loss = new_sl
-            _save_trades(trades)
-            print(f"[paper] Trailing SL updated: {trade_id} ${old_sl:,.4f} → ${trade.stop_loss:,.4f}")
-            return trade
-    return None
+    result: list[PaperTrade | None] = [None]
+
+    def update_fn(data: list) -> list:
+        for trade_dict in data:
+            if trade_dict["id"] == trade_id:
+                trade_dict["trailing_active"] = True
+                old_sl = trade_dict.get("trailing_sl", 0.0)
+                direction = trade_dict["direction"]
+                stop_loss = trade_dict["stop_loss"]
+
+                # Only move SL in favorable direction
+                if direction == "long" and new_sl > stop_loss:
+                    trade_dict["trailing_sl"] = new_sl
+                    trade_dict["stop_loss"] = new_sl
+                elif direction == "short" and new_sl < stop_loss:
+                    trade_dict["trailing_sl"] = new_sl
+                    trade_dict["stop_loss"] = new_sl
+
+                result[0] = PaperTrade(**trade_dict)
+                print(f"[paper] Trailing SL updated: {trade_id} ${old_sl:,.4f} → ${result[0].stop_loss:,.4f}")
+                break
+        return data
+
+    locked_json_update(PAPER_TRADES_FILE, update_fn)
+    return result[0]
 
 
 def print_summary() -> None:

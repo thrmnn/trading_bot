@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 
 from bot.scanner import scan_market, format_scan_report
@@ -22,6 +23,30 @@ from bot.watchlist import update_obsidian_watchlist
 from journal.logger import log_signal_to_journal, log_scan_summary
 from paper.tracker import open_paper_trade, close_paper_trade, print_summary
 from config import WATCHLIST
+from config_validator import validate_or_exit
+
+
+def _setup_shutdown_handlers() -> None:
+    """Register SIGTERM/SIGINT handlers that attempt to cancel open orders."""
+
+    def _shutdown(signum: int, frame: object) -> None:
+        sig_name = signal.Signals(signum).name
+        print(f"\n[shutdown] Received {sig_name} — attempting graceful shutdown...")
+        try:
+            from config import LIVE_EXECUTION_ENABLED
+            if LIVE_EXECUTION_ENABLED:
+                from bot.executor import ExchangeExecutor
+                executor = ExchangeExecutor()
+                summary = executor.emergency_shutdown()
+                cancelled = sum(r.get("orders_cancelled", 0) for r in summary.values())
+                print(f"[shutdown] Cancelled {cancelled} pending orders")
+        except Exception as exc:
+            print(f"[shutdown] Error during shutdown: {exc}")
+        print("[shutdown] Graceful shutdown complete.")
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
 
 
 def run_scan(
@@ -116,6 +141,7 @@ def run_scan(
 
 
 def main():
+    _setup_shutdown_handlers()
     parser = argparse.ArgumentParser(description="Trading Signal Bot")
     parser.add_argument("--scan", action="store_true", help="Run market scanner")
     parser.add_argument("--market", type=str, choices=["crypto", "forex", "gold"], help="Scan specific market")
@@ -132,15 +158,30 @@ def main():
                         help="Execute approved signals on exchange (requires --scan)")
     parser.add_argument("--kill", action="store_true",
                         help="Emergency shutdown: cancel all orders and close all positions")
+    parser.add_argument("--reconcile", action="store_true",
+                        help="Compare exchange state vs paper tracker")
+    parser.add_argument("--strategy-report", action="store_true",
+                        help="Show per-strategy rolling performance report")
+    parser.add_argument("--correlation-report", action="store_true",
+                        help="Show portfolio correlation matrix")
 
     args = parser.parse_args()
 
+    from bot.log import setup_logging
+    setup_logging()
+    validate_or_exit()
+
     if args.kill:
-        from bot.executor import ExchangeExecutor
         print("=" * 60)
         print("  EMERGENCY SHUTDOWN")
         print("=" * 60)
-        executor = ExchangeExecutor()
+        try:
+            from bot.executor import ExchangeExecutor
+            executor = ExchangeExecutor()
+        except Exception as exc:
+            print(f"[kill] Failed to initialize ExchangeExecutor: {exc}")
+            print("[kill] Cannot cancel orders or close positions without a valid exchange connection.")
+            sys.exit(1)
         summary = executor.emergency_shutdown()
         for symbol, result in summary.items():
             cancelled = result["orders_cancelled"]
@@ -171,6 +212,21 @@ def main():
             from risk.drawdown import DrawdownGuard
             DrawdownGuard().record_trade_result(closed_trade.pnl_usd)
         print_summary()
+        return
+
+    if args.strategy_report:
+        from risk.strategy_tracker import StrategyTracker
+        print(StrategyTracker().get_performance_report())
+        return
+
+    if args.correlation_report:
+        from risk.correlation import CorrelationGuard
+        print(CorrelationGuard().get_portfolio_correlation_report())
+        return
+
+    if args.reconcile:
+        from bot.reconciler import run_reconciliation
+        run_reconciliation()
         return
 
     if not args.scan:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from bot.log import get_logger
 from data.fetcher import fetch_ohlcv
 from data.indicators import add_all_indicators, daily_bias
 from strategy.base import Signal
@@ -16,8 +19,10 @@ from config import (
     STRATEGY_MIN_SCORES, MIN_CONFLUENCE,
 )
 from paper.tracker import get_open_trades
+from utils.heartbeat import record_heartbeat
 import pandas as pd
 
+logger = get_logger(__name__)
 _strategy_tracker = StrategyTracker()
 
 
@@ -145,14 +150,22 @@ def scan_market(market_type: str | None = None) -> list[tuple[Signal, PositionSi
         symbols = config["symbols"]
         print(f"\n[scanner] Scanning {mtype.upper()} — {len(symbols)} symbols on {exchange_id}...")
 
-        for symbol in symbols:
-            print(f"  → {symbol}...", end=" ")
-            results = scan_symbol(exchange_id, symbol, mtype)
-            if results:
-                print(f"FOUND {len(results)} setup(s)!")
-                all_signals.extend(results)
-            else:
-                print("no setup")
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            futures = {
+                pool.submit(scan_symbol, exchange_id, symbol, mtype): symbol
+                for symbol in symbols
+            }
+            for future in as_completed(futures):
+                symbol = futures[future]
+                try:
+                    results = future.result()
+                    if results:
+                        logger.info("  → %s FOUND %d setup(s)!", symbol, len(results))
+                        all_signals.extend(results)
+                    else:
+                        logger.debug("  → %s no setup", symbol)
+                except Exception as e:
+                    logger.error("  → %s error: %s", symbol, e)
 
     # Correlation guard: filter signals correlated with open positions or each other
     corr_guard = CorrelationGuard()
@@ -163,6 +176,12 @@ def scan_market(market_type: str | None = None) -> list[tuple[Signal, PositionSi
 
     # Sort by score descending
     all_signals.sort(key=lambda x: x[0].score, reverse=True)
+
+    # Record successful scan completion for uptime monitoring
+    try:
+        record_heartbeat("scanner")
+    except Exception:
+        pass  # Don't let heartbeat failure break the scan
 
     return all_signals
 

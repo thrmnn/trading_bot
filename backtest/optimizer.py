@@ -23,6 +23,9 @@ from typing import Any
 
 import config as cfg
 from backtest.engine import run_backtest, BacktestTrade
+from bot.log import get_logger
+
+logger = get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -188,9 +191,9 @@ class WalkForwardOptimizer:
         oos_by_params: dict[str, list[float]] = {}
 
         for w_idx, w in enumerate(windows):
-            print(f"\n[optimizer] === Window {w_idx + 1}/{self.n_windows} ===")
-            print(f"  Train: {w['train_start']} -> {w['train_end']}")
-            print(f"  Test:  {w['test_start']}  -> {w['test_end']}")
+            logger.info("=== Window %d/%d ===", w_idx + 1, self.n_windows)
+            logger.info("  Train: %s -> %s", w['train_start'], w['train_end'])
+            logger.info("  Test:  %s -> %s", w['test_start'], w['test_end'])
 
             # --- In-sample: evaluate every param combo ----------------
             best_train_exp = -999.0
@@ -237,11 +240,11 @@ class WalkForwardOptimizer:
             key = _params_key(best_params)
             oos_by_params.setdefault(key, []).append(test_stats["expectancy"])
 
-            print(f"  Best train params: {best_params}")
-            print(f"  Train expectancy:  {best_train_exp:+.4f}R")
-            print(f"  OOS expectancy:    {test_stats['expectancy']:+.4f}R")
-            print(f"  OOS win rate:      {test_stats['win_rate']:.1f}%")
-            print(f"  Degradation:       {degradation:.2%}")
+            logger.info("  Best train params: %s", best_params)
+            logger.info("  Train expectancy:  %+.4fR", best_train_exp)
+            logger.info("  OOS expectancy:    %+.4fR", test_stats['expectancy'])
+            logger.info("  OOS win rate:      %.1f%%", test_stats['win_rate'])
+            logger.info("  Degradation:       %.2f%%", degradation * 100)
 
         # --- Aggregate ------------------------------------------------
         # Best params = those with highest mean OOS expectancy
@@ -347,7 +350,7 @@ class WalkForwardOptimizer:
         os.makedirs(os.path.dirname(path) if os.path.dirname(path) else ".", exist_ok=True)
         with open(path, "w") as f:
             f.write("\n".join(lines))
-        print(f"[optimizer] Report exported to {path}")
+        logger.info("Report exported to %s", path)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -421,33 +424,33 @@ class WalkForwardOptimizer:
 
     @staticmethod
     def _print_summary(result: OptimizationResult) -> None:
-        """Print a human-readable summary table."""
+        """Log a human-readable summary table."""
         sep = "=" * 65
-        print(f"\n{sep}")
-        print("  WALK-FORWARD OPTIMIZATION RESULTS")
-        print(sep)
-        print(f"  Grid size:        {result.param_grid_size} combinations")
-        print(f"  Windows:          {len(result.windows)}")
-        print(f"  Best params:      {result.best_params}")
-        print(f"  OOS expectancy:   {result.oos_expectancy:+.4f}R/trade")
-        print(f"  OOS win rate:     {result.oos_win_rate:.1f}%")
-        print(f"  OOS profit factor:{result.oos_profit_factor:.2f}")
-        print(f"  Robustness:       {result.robustness_score:.2f}")
-        print()
+        logger.info(sep)
+        logger.info("  WALK-FORWARD OPTIMIZATION RESULTS")
+        logger.info(sep)
+        logger.info("  Grid size:        %d combinations", result.param_grid_size)
+        logger.info("  Windows:          %d", len(result.windows))
+        logger.info("  Best params:      %s", result.best_params)
+        logger.info("  OOS expectancy:   %+.4fR/trade", result.oos_expectancy)
+        logger.info("  OOS win rate:     %.1f%%", result.oos_win_rate)
+        logger.info("  OOS profit factor:%.2f", result.oos_profit_factor)
+        logger.info("  Robustness:       %.2f", result.robustness_score)
 
         header = f"  {'Win':>3} | {'Train Period':<25} | {'Test Period':<25} | {'Train Exp':>10} | {'OOS Exp':>10} | {'OOS WR':>7} | {'Degrad':>7}"
-        print(header)
-        print("  " + "-" * len(header.strip()))
+        logger.info(header)
+        logger.info("  %s", "-" * len(header.strip()))
 
         for w in result.windows:
             t_period = f"{w.train_period[0]} - {w.train_period[1]}"
             o_period = f"{w.test_period[0]} - {w.test_period[1]}"
-            print(
-                f"  {w.window_num:>3} | {t_period:<25} | {o_period:<25} "
-                f"| {w.train_expectancy:>+10.4f} | {w.test_expectancy:>+10.4f} "
-                f"| {w.test_win_rate:>6.1f}% | {w.degradation:>6.1%}"
+            logger.info(
+                "  %3d | %-25s | %-25s | %+10.4f | %+10.4f | %6.1f%% | %6.1f%%",
+                w.window_num, t_period, o_period,
+                w.train_expectancy, w.test_expectancy,
+                w.test_win_rate, w.degradation * 100,
             )
-        print(sep)
+        logger.info(sep)
 
 
 # ---------------------------------------------------------------------------

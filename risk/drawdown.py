@@ -5,10 +5,11 @@ Returns sizing multipliers and HALT signals.
 """
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, asdict
 from datetime import date
+
+from utils.filelock import atomic_json_read, atomic_json_write, locked_json_update
 
 GUARD_FILE = os.path.join(os.path.dirname(__file__), "drawdown_state.json")
 
@@ -24,16 +25,14 @@ class DrawdownState:
     halt_date: str = ""
 
     def save(self):
-        with open(GUARD_FILE, "w") as f:
-            json.dump(asdict(self), f, indent=2)
+        atomic_json_write(GUARD_FILE, asdict(self))
 
     @classmethod
     def load(cls) -> "DrawdownState":
-        if not os.path.exists(GUARD_FILE):
-            return cls()
-        with open(GUARD_FILE) as f:
-            data = json.load(f)
-        return cls(**data)
+        data = atomic_json_read(GUARD_FILE, default={})
+        if data:
+            return cls(**data)
+        return cls()
 
 
 class DrawdownGuard:
@@ -46,22 +45,34 @@ class DrawdownGuard:
     def _reset_daily_if_new_day(self):
         today = date.today().isoformat()
         if self.state.daily_pnl_date != today:
-            self.state.daily_pnl = 0.0
-            self.state.halted_today = False
-            self.state.daily_pnl_date = today
-            self.state.save()
+            def _apply(existing):
+                if isinstance(existing, list):
+                    existing = {}
+                existing["daily_pnl"] = 0.0
+                existing["halted_today"] = False
+                existing["daily_pnl_date"] = today
+                return existing
+
+            updated = locked_json_update(GUARD_FILE, _apply)
+            self.state = DrawdownState(**updated)
 
     def record_trade_result(self, pnl_usd: float):
         """Call after each trade closes. pnl_usd is positive for wins, negative for losses."""
-        self.state.daily_pnl += pnl_usd
-        self.state.current_equity += pnl_usd
-        if self.state.current_equity > self.state.equity_peak:
-            self.state.equity_peak = self.state.current_equity
-        if pnl_usd < 0:
-            self.state.consecutive_losses += 1
-        else:
-            self.state.consecutive_losses = 0
-        self.state.save()
+        def _apply(existing):
+            if isinstance(existing, list):
+                existing = asdict(DrawdownState())
+            existing["daily_pnl"] = existing.get("daily_pnl", 0.0) + pnl_usd
+            existing["current_equity"] = existing.get("current_equity", 7500.0) + pnl_usd
+            if existing["current_equity"] > existing.get("equity_peak", 7500.0):
+                existing["equity_peak"] = existing["current_equity"]
+            if pnl_usd < 0:
+                existing["consecutive_losses"] = existing.get("consecutive_losses", 0) + 1
+            else:
+                existing["consecutive_losses"] = 0
+            return existing
+
+        updated = locked_json_update(GUARD_FILE, _apply)
+        self.state = DrawdownState(**updated)
 
     def sizing_multiplier(self) -> float:
         """Returns 1.0 (normal), 0.5 (reduced), or 0.25 (minimal) based on drawdown state."""
@@ -83,8 +94,14 @@ class DrawdownGuard:
         account = self.state.current_equity or 7500.0
         daily_loss_pct = abs(self.state.daily_pnl) / account if self.state.daily_pnl < 0 else 0
         if daily_loss_pct >= MAX_DAILY_LOSS or self.state.halted_today:
-            self.state.halted_today = True
-            self.state.save()
+            def _apply(existing):
+                if isinstance(existing, list):
+                    existing = {}
+                existing["halted_today"] = True
+                return existing
+
+            updated = locked_json_update(GUARD_FILE, _apply)
+            self.state = DrawdownState(**updated)
             return True, f"Daily loss {daily_loss_pct:.1%} >= {MAX_DAILY_LOSS:.0%} limit"
         return False, ""
 

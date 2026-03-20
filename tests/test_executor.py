@@ -2,12 +2,9 @@
 
 import importlib
 import os
-import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from strategy.base import Signal
 from risk.manager import PositionSize
@@ -58,6 +55,13 @@ def _make_mock_exchange(mock_ccxt):
     mock_exchange_instance = MagicMock()
     mock_exchange_cls.return_value = mock_exchange_instance
     mock_ccxt.binance = mock_exchange_cls
+    # Configure defaults for hardening methods
+    mock_exchange_instance.amount_to_precision.side_effect = lambda sym, amt: str(round(amt, 8))
+    mock_exchange_instance.markets = {"BTC/USDT": {}}
+    mock_exchange_instance.market.return_value = {
+        "limits": {"amount": {"min": 0}, "cost": {"min": 0}},
+        "precision": {"amount": 8, "price": 8},
+    }
     return mock_exchange_instance
 
 

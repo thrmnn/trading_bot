@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from datetime import datetime
 
+from utils.heartbeat import record_heartbeat
 from paper.tracker import PaperTrade, get_open_trades, get_all_trades, close_paper_trade
 from risk.strategy_tracker import StrategyTracker
 from config import WATCHLIST, YFINANCE_SYMBOLS, OBSIDIAN_JOURNAL_PATH
@@ -301,6 +302,12 @@ def run_monitor(dry_run: bool = False) -> None:
 
     # Persist to journal
     log_actions_to_journal(actions)
+
+    # Record successful monitor completion for uptime monitoring
+    try:
+        record_heartbeat("monitor")
+    except Exception:
+        pass  # Don't let heartbeat failure break the monitor
 
     print(f"\n[monitor] Check complete. {len(actions)} action(s) logged.")
 

@@ -1,7 +1,5 @@
 """Tests for trading strategies."""
 import pytest
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy

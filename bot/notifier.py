@@ -2,30 +2,28 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from datetime import datetime, timedelta
 
 from strategy.base import Signal
 from risk.manager import PositionSize, RiskManager
+from config import ALERT_DEDUP_HOURS
+from utils.filelock import atomic_json_read, atomic_json_write
 
 ALERT_STATE_FILE = os.path.join(os.path.dirname(__file__), "alert_state.json")
 
 
 def _load_alert_state() -> dict:
-    if not os.path.exists(ALERT_STATE_FILE):
-        return {}
-    with open(ALERT_STATE_FILE) as f:
-        return json.load(f)
+    data = atomic_json_read(ALERT_STATE_FILE, default={})
+    return data if isinstance(data, dict) else {}
 
 
 def _save_alert_state(state: dict) -> None:
-    with open(ALERT_STATE_FILE, "w") as f:
-        json.dump(state, f, indent=2)
+    atomic_json_write(ALERT_STATE_FILE, state)
 
 
-def _is_duplicate_alert(symbol: str, hours: int = 8) -> bool:
+def _is_duplicate_alert(symbol: str, hours: int = ALERT_DEDUP_HOURS) -> bool:
     state = _load_alert_state()
     last = state.get(symbol)
     if not last:
@@ -47,7 +45,7 @@ def send_alert(signal: Signal, position: PositionSize) -> bool:
     """
     # Dedup check
     if _is_duplicate_alert(signal.symbol):
-        print(f"[notifier] Skipping duplicate alert for {signal.symbol} (within 8h)")
+        print(f"[notifier] Skipping duplicate alert for {signal.symbol} (within {ALERT_DEDUP_HOURS}h)")
         return False
 
     # Guard status

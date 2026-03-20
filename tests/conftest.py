@@ -1,7 +1,5 @@
 """Shared test fixtures for trading bot tests."""
 import pytest
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from tests.helpers import make_trending_df, make_ranging_df
 

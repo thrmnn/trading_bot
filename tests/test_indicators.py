@@ -2,8 +2,6 @@
 import pytest
 import pandas as pd
 import numpy as np
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from tests.helpers import make_trending_df
 from data.indicators import add_all_indicators, is_uptrend, is_downtrend, is_trending, daily_bias

@@ -119,6 +119,14 @@ class RiskManager:
 
         units = risk_amount / stop_distance
 
+        # Guard against zero or near-zero entry price (possible with test data)
+        if signal.entry <= 0:
+            return PositionSize(
+                units=0, risk_amount=0, risk_pct=0, leverage_suggested=0,
+                approved=False,
+                rejection_reason="Invalid entry price (zero or negative)",
+            )
+
         # Leverage suggestion
         position_value = units * signal.entry
         max_lev = MAX_LEVERAGE.get(market_type, 5)

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="refresh" content="30">
+    <title>Trading Bot Dashboard</title>
+    <style>
+        :root { --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #c9d1d9;
+                --green: #3fb950; --red: #f85149; --yellow: #d29922; --blue: #58a6ff; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Cascadia Code', 'Fira Code', monospace; background: var(--bg);
+               color: var(--text); padding: 20px; max-width: 1200px; margin: 0 auto; }
+        h1 { color: var(--blue); margin-bottom: 20px; font-size: 1.4rem; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 20px; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+        .card h2 { color: var(--blue); font-size: 0.9rem; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px; }
+        .stat { display: flex; justify-content: space-between; padding: 4px 0; font-size: 0.85rem; }
+        .stat .label { color: #8b949e; }
+        .green { color: var(--green); }
+        .red { color: var(--red); }
+        .yellow { color: var(--yellow); }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; }
+        .badge.live { background: #f8514933; color: var(--red); }
+        .badge.testnet { background: #d2992233; color: var(--yellow); }
+        .badge.dry_run { background: #8b949e33; color: #8b949e; }
+        .badge.halted { background: #f8514955; color: var(--red); }
+        table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        th { text-align: left; color: #8b949e; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+        td { padding: 6px; border-bottom: 1px solid var(--border); }
+        .dir-long { color: var(--green); }
+        .dir-short { color: var(--red); }
+        .footer { text-align: center; color: #484f58; font-size: 0.75rem; margin-top: 20px; }
+        .pnl-pos { color: var(--green); }
+        .pnl-neg { color: var(--red); }
+    </style>
+</head>
+<body>
+    <h1>Trading Bot Dashboard</h1>
+
+    <div class="grid">
+        <div class="card">
+            <h2>Account</h2>
+            <div class="stat">
+                <span class="label">Status</span>
+                {% if status.halted %}
+                <span class="badge halted">HALTED</span>
+                {% else %}
+                <span class="badge {{ status.mode }}">{{ status.mode | upper }}</span>
+                {% endif %}
+            </div>
+            <div class="stat">
+                <span class="label">Equity</span>
+                <span>${{ "%.0f" | format(status.equity) }}</span>
+            </div>
+            <div class="stat">
+                <span class="label">Peak</span>
+                <span>${{ "%.0f" | format(status.equity_peak) }}</span>
+            </div>
+            <div class="stat">
+                <span class="label">Drawdown</span>
+                <span class="{{ 'red' if status.drawdown_pct > 5 else ('yellow' if status.drawdown_pct > 2 else 'green') }}">
+                    {{ "%.1f" | format(status.drawdown_pct) }}%
+                </span>
+            </div>
+            <div class="stat">
+                <span class="label">Daily P&L</span>
+                <span class="{{ 'pnl-pos' if status.daily_pnl >= 0 else 'pnl-neg' }}">
+                    ${{ "%+.0f" | format(status.daily_pnl) }}
+                </span>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Performance</h2>
+            <div class="stat">
+                <span class="label">Win Rate</span>
+                <span>{{ "%.0f" | format(status.win_rate) }}%</span>
+            </div>
+            <div class="stat">
+                <span class="label">Total P&L</span>
+                <span class="{{ 'pnl-pos' if status.total_r >= 0 else 'pnl-neg' }}">
+                    {{ "%+.2f" | format(status.total_r) }}R (${{ "%+.0f" | format(status.total_usd) }})
+                </span>
+            </div>
+            <div class="stat">
+                <span class="label">Expectancy</span>
+                <span>{{ "%+.3f" | format(status.expectancy) }}R/trade</span>
+            </div>
+            <div class="stat">
+                <span class="label">Open</span>
+                <span>{{ status.open_trades }}</span>
+            </div>
+            <div class="stat">
+                <span class="label">Closed</span>
+                <span>{{ status.closed_trades }}</span>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Risk State</h2>
+            <div class="stat">
+                <span class="label">Consec. Losses</span>
+                <span class="{{ 'red' if status.consecutive_losses >= 3 else '' }}">
+                    {{ status.consecutive_losses }}
+                </span>
+            </div>
+            <div class="stat">
+                <span class="label">Halted</span>
+                <span class="{{ 'red' if status.halted else 'green' }}">
+                    {{ "Yes" if status.halted else "No" }}
+                </span>
+            </div>
+        </div>
+    </div>
+
+    {% if open_trades %}
+    <div class="card" style="margin-bottom: 20px;">
+        <h2>Open Positions ({{ open_trades | length }})</h2>
+        <table>
+            <thead>
+                <tr><th>Symbol</th><th>Dir</th><th>Strategy</th><th>Entry</th><th>SL</th><th>TP1</th><th>Score</th><th>Status</th><th>Opened</th></tr>
+            </thead>
+            <tbody>
+                {% for t in open_trades %}
+                <tr>
+                    <td><strong>{{ t.symbol }}</strong></td>
+                    <td class="{{ 'dir-long' if t.direction == 'long' else 'dir-short' }}">{{ t.direction | upper }}</td>
+                    <td>{{ t.get('strategy', '')[:20] }}</td>
+                    <td>${{ "%.2f" | format(t.entry) }}</td>
+                    <td>${{ "%.2f" | format(t.stop_loss) }}</td>
+                    <td>${{ "%.2f" | format(t.tp1) }}</td>
+                    <td>{{ t.score }}</td>
+                    <td>{{ t.get('status', 'open') }}</td>
+                    <td>{{ t.get('opened_at', '')[:10] }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if closed_trades %}
+    <div class="card">
+        <h2>Recent Trades (last 10)</h2>
+        <table>
+            <thead>
+                <tr><th>Symbol</th><th>Dir</th><th>Strategy</th><th>P&L (R)</th><th>P&L ($)</th><th>Status</th><th>Closed</th></tr>
+            </thead>
+            <tbody>
+                {% for t in closed_trades %}
+                <tr>
+                    <td>{{ t.symbol }}</td>
+                    <td class="{{ 'dir-long' if t.direction == 'long' else 'dir-short' }}">{{ t.direction | upper }}</td>
+                    <td>{{ t.get('strategy', '')[:20] }}</td>
+                    <td class="{{ 'pnl-pos' if t.get('pnl_r', 0) > 0 else 'pnl-neg' }}">
+                        {{ "%+.2f" | format(t.get('pnl_r', 0)) }}R
+                    </td>
+                    <td class="{{ 'pnl-pos' if t.get('pnl_usd', 0) > 0 else 'pnl-neg' }}">
+                        ${{ "%+.0f" | format(t.get('pnl_usd', 0)) }}
+                    </td>
+                    <td>{{ t.get('status', '') }}</td>
+                    <td>{{ t.get('closed_at', '')[:10] }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    <div class="card" style="margin-top: 20px;">
+        <h2>AI Analysis</h2>
+        <div id="ai-analysis" style="font-size: 0.85rem; white-space: pre-wrap; line-height: 1.6; color: #8b949e;">
+            Loading analysis...
+        </div>
+        <button onclick="fetchAnalysis()" style="margin-top: 12px; padding: 6px 16px; background: #21262d; color: var(--blue); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.8rem;">
+            Refresh Analysis
+        </button>
+    </div>
+
+    <div class="footer">
+        Auto-refreshes every 30s &middot; Updated {{ status.timestamp[:19] }}
+    </div>
+
+    <script>
+        async function fetchAnalysis() {
+            const el = document.getElementById('ai-analysis');
+            el.textContent = 'Analyzing...';
+            el.style.color = '#8b949e';
+            try {
+                const resp = await fetch('/api/analysis');
+                const data = await resp.json();
+                el.textContent = data.analysis;
+                el.style.color = '#c9d1d9';
+            } catch (e) {
+                el.textContent = 'Failed to load analysis: ' + e.message;
+                el.style.color = '#f85149';
+            }
+        }
+        fetchAnalysis();
+    </script>
+</body>
+</html>

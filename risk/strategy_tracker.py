@@ -6,10 +6,11 @@ Persists state to JSON (same pattern as drawdown.py).
 """
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, asdict
 from datetime import datetime
+
+from utils.filelock import atomic_json_read, atomic_json_write
 
 from config import STRATEGY_MIN_SCORES, MIN_SETUP_SCORE, STRATEGY_LOOKBACK_TRADES
 
@@ -119,18 +120,13 @@ class StrategyTracker:
     # ------------------------------------------------------------------
 
     def _save_state(self) -> None:
-        os.makedirs(os.path.dirname(self._state_file) or ".", exist_ok=True)
-        with open(self._state_file, "w") as f:
-            json.dump(self._state, f, indent=2)
+        atomic_json_write(self._state_file, self._state)
 
     def _load_state(self) -> dict:
-        if not os.path.exists(self._state_file):
+        result = atomic_json_read(self._state_file, default={})
+        if not result or isinstance(result, list):
             return {"strategies": {}, "last_updated": ""}
-        try:
-            with open(self._state_file) as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
-            return {"strategies": {}, "last_updated": ""}
+        return result
 
     # ------------------------------------------------------------------
     # Internal helpers

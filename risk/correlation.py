@@ -7,7 +7,6 @@ concentrated exposure.
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from dataclasses import dataclass
@@ -21,6 +20,10 @@ from config import (
     WATCHLIST,
 )
 from data.fetcher import fetch_ohlcv
+from bot.log import get_logger
+from utils.filelock import atomic_json_read, atomic_json_write
+
+logger = get_logger(__name__)
 
 CACHE_FILE = os.path.join(os.path.dirname(__file__), "correlation_cache.json")
 CACHE_TTL_SECONDS = 24 * 60 * 60  # 24 hours
@@ -88,7 +91,7 @@ class CorrelationGuard:
                 if len(series) >= 5:  # need a minimum of data points
                     closes[symbol] = series
             except Exception as e:
-                print(f"[correlation] Could not fetch {symbol}: {e}")
+                logger.warning("Could not fetch %s: %s", symbol, e)
 
         if len(closes) < 2:
             return pd.DataFrame()
@@ -257,18 +260,16 @@ class CorrelationGuard:
                 "symbols": list(matrix.columns),
                 "matrix": matrix.values.tolist(),
             }
-            with open(CACHE_FILE, "w") as f:
-                json.dump(data, f, indent=2)
+            atomic_json_write(CACHE_FILE, data)
         except Exception as e:
-            print(f"[correlation] Failed to save cache: {e}")
+            logger.warning("Failed to save correlation cache: %s", e)
 
     def _load_cache(self) -> None:
         """Load correlation matrix from disk cache if it exists and is fresh."""
-        if not os.path.exists(CACHE_FILE):
-            return
         try:
-            with open(CACHE_FILE) as f:
-                data = json.load(f)
+            data = atomic_json_read(CACHE_FILE, default={})
+            if not data or isinstance(data, list):
+                return
             ts = data.get("timestamp", 0)
             if time.time() - ts > CACHE_TTL_SECONDS:
                 return  # stale
@@ -277,7 +278,7 @@ class CorrelationGuard:
             self._cached_matrix = pd.DataFrame(values, index=symbols, columns=symbols)
             self._cached_at = ts
         except Exception as e:
-            print(f"[correlation] Failed to load cache: {e}")
+            logger.warning("Failed to load correlation cache: %s", e)
 
 
 # ------------------------------------------------------------------

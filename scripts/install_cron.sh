@@ -3,6 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="/home/theo/projects/trading-bot/scripts"
 LOG_DIR="/home/theo/projects/trading-bot/logs"
+PYTHON="/home/theo/projects/trading-bot/.venv/bin/python"
+PROJECT_DIR="/home/theo/projects/trading-bot"
 
 echo "=== Current crontab ==="
 crontab -l 2>/dev/null || echo "(no crontab currently installed)"
@@ -26,6 +28,15 @@ ${MARKER_START}
 
 # Monitor: every 4 hours at :30 (00:30, 04:30, 08:30, 12:30, 16:30, 20:30 UTC)
 30 0,4,8,12,16,20 * * * ${SCRIPT_DIR}/run_monitor.sh
+
+# Health check: every hour at :15
+15 * * * * cd ${PROJECT_DIR} && ${PYTHON} bot/healthcheck.py 2>&1 | tail -1
+
+# Daily digest: 23:00 UTC
+0 23 * * * ${SCRIPT_DIR}/daily_digest.sh
+
+# Weekly backtest re-run: Sunday 02:00 UTC
+0 2 * * 0 ${SCRIPT_DIR}/weekly_backtest.sh
 
 # Log rotation: delete logs older than 7 days, daily at midnight UTC
 0 0 * * * find ${LOG_DIR} -name '*.log' -mtime +7 -delete

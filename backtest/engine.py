@@ -16,12 +16,15 @@ from typing import Literal
 
 import pandas as pd
 
+from bot.log import get_logger
 from data.fetcher import fetch_ohlcv
 from data.indicators import add_all_indicators
 from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy
 from strategy.rsi_divergence import RSIDivergenceStrategy
-from config import WATCHLIST, TIMEFRAMES
+from config import WATCHLIST, TIMEFRAMES, ACCOUNT_BALANCE, MAX_RISK_PER_TRADE
+
+logger = get_logger(__name__)
 
 STRATEGIES = [EMAPullbackStrategy(), BreakoutRetestStrategy(), RSIDivergenceStrategy()]
 
@@ -66,16 +69,16 @@ def run_backtest(
         df_full = fetch_ohlcv(exchange_id, symbol, timeframe, limit=min(candles_needed, 1000))
         df_full = add_all_indicators(df_full)
     except Exception as e:
-        print(f"[backtest] Failed to fetch {symbol}: {e}")
+        logger.error("Failed to fetch %s: %s", symbol, e)
         return []
 
     trades = []
     warmup = 210  # Need 200+ candles for EMA200
-    running_equity = 7500.0
-    peak_equity = 7500.0
+    running_equity = ACCOUNT_BALANCE
+    peak_equity = ACCOUNT_BALANCE
     max_drawdown = 0.0
 
-    print(f"[backtest] {symbol}: {len(df_full)} candles, scanning from candle {warmup}...")
+    logger.info("%s: %d candles, scanning from candle %d...", symbol, len(df_full), warmup)
 
     for i in range(warmup, len(df_full) - 5):
         # Slice: only data available at candle i (no lookahead)
@@ -96,7 +99,7 @@ def run_backtest(
                 continue
 
             trade = _evaluate_signal(signal, future, i, str(df_full.index[i]))
-            risk_usd = running_equity * 0.015  # 1.5% risk per trade
+            risk_usd = running_equity * MAX_RISK_PER_TRADE
             running_equity += trade.pnl_r * risk_usd
             trade.equity_after = round(running_equity, 2)
             if running_equity > peak_equity:
@@ -107,8 +110,8 @@ def run_backtest(
             trades.append(trade)
             break  # One signal per candle per symbol (avoid duplicates)
 
-    print(f"[backtest] {symbol}: {len(trades)} signals found")
-    print(f"[backtest] {symbol}: max drawdown {max_drawdown:.1%}, final equity ${running_equity:,.0f}")
+    logger.info("%s: %d signals found", symbol, len(trades))
+    logger.info("%s: max drawdown %.1f%%, final equity $%s", symbol, max_drawdown * 100, f"{running_equity:,.0f}")
     return trades
 
 
