@@ -10,12 +10,15 @@ from strategy.breakout import BreakoutRetestStrategy
 from strategy.rsi_divergence import RSIDivergenceStrategy
 from risk.manager import RiskManager, PositionSize
 from risk.correlation import CorrelationGuard
+from risk.strategy_tracker import StrategyTracker
 from config import (
     WATCHLIST, TIMEFRAMES, MIN_SETUP_SCORE,
     STRATEGY_MIN_SCORES, MIN_CONFLUENCE,
 )
 from paper.tracker import get_open_trades
 import pandas as pd
+
+_strategy_tracker = StrategyTracker()
 
 
 def score_confluence(signal: Signal, df: pd.DataFrame, bias: str) -> int:
@@ -110,7 +113,7 @@ def scan_symbol(
                 signal = signal  # Could reduce score here in future
 
             # Per-strategy minimum score
-            strategy_min = STRATEGY_MIN_SCORES.get(signal.strategy, MIN_SETUP_SCORE)
+            strategy_min = _strategy_tracker.get_adjusted_min_score(signal.strategy)
             if signal.score < strategy_min:
                 print(f"  [score] {symbol} {signal.strategy} score {signal.score} < min {strategy_min}")
                 continue

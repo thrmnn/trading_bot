@@ -17,7 +17,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
 
 from paper.tracker import PaperTrade, get_open_trades, get_all_trades, close_paper_trade
+from risk.strategy_tracker import StrategyTracker
 from config import WATCHLIST, YFINANCE_SYMBOLS, OBSIDIAN_JOURNAL_PATH
+
+# Shared tracker for per-strategy rolling performance
+_strategy_tracker = StrategyTracker()
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +235,9 @@ def run_monitor(dry_run: bool = False) -> None:
 
     print(f"[monitor] Checking {len(trades)} open trade(s)...\n")
 
+    # Snapshot open trade IDs before exit check (for strategy tracker)
+    pre_open_ids = {t.id for t in trades}
+
     from risk.exit_manager import run_exit_check
 
     # Replace existing trade-checking loop with:
@@ -247,6 +254,13 @@ def run_monitor(dry_run: bool = False) -> None:
             guard.record_trade_result(+225.00)
         elif "TP1_HIT" in action:
             guard.record_trade_result(+112.50)
+
+    # Record closed trades in per-strategy tracker
+    all_trades_now = get_all_trades()
+    for t in all_trades_now:
+        if t.id in pre_open_ids and t.status not in ("open", "tp1_hit", "tp2_hit"):
+            won = t.pnl_r > 0
+            _strategy_tracker.record_trade(t.strategy, won, t.pnl_r)
 
     alerts: list[str] = list(actions)
 

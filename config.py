@@ -88,6 +88,9 @@ PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1, TP2, TP3
 MAX_CORRELATION = float(os.getenv("MAX_CORRELATION", "0.7"))
 CORRELATION_LOOKBACK_DAYS = int(os.getenv("CORRELATION_LOOKBACK_DAYS", "30"))
 
+# --- Strategy Tracker ---
+STRATEGY_LOOKBACK_TRADES = int(os.getenv("STRATEGY_LOOKBACK_TRADES", "20"))
+
 # --- Scoring ---
 MIN_SETUP_SCORE = 65  # Minimum score to generate a signal (0-100)
 
