@@ -68,6 +68,7 @@ MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "0.015"))  # 1.5%
 MAX_PORTFOLIO_RISK = float(os.getenv("MAX_PORTFOLIO_RISK", "0.08"))   # 8%
 MAX_CONCURRENT_POSITIONS = 4
 MIN_RR_RATIO = 3.0  # Minimum reward:risk ratio
+PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1: 40%, TP2: 35%, TP3: 25%
 MAX_LEVERAGE = {"crypto": 5, "forex": 10, "gold": 5}
 
 # --- Scoring ---
