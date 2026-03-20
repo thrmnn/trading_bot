@@ -217,7 +217,7 @@ def log_actions_to_journal(actions: list[str]) -> None:
 # Main monitor
 # ---------------------------------------------------------------------------
 
-def run_monitor() -> None:
+def run_monitor(dry_run: bool = False) -> None:
     """Check all open trades and process exits / alerts / journal."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     print(f"\n[monitor] Starting check at {now_str}")
@@ -231,56 +231,27 @@ def run_monitor() -> None:
 
     print(f"[monitor] Checking {len(trades)} open trade(s)...\n")
 
-    # Fetch current prices (deduplicate by symbol)
-    prices: dict[str, float] = {}
-    for t in trades:
-        if t.symbol not in prices:
-            price = get_current_price(t.symbol)
-            if price is not None:
-                prices[t.symbol] = price
+    from risk.exit_manager import run_exit_check
 
-    actions: list[str] = []
-    alerts: list[str] = []
+    # Replace existing trade-checking loop with:
+    actions = run_exit_check(dry_run=dry_run)
 
-    for t in trades:
-        price = prices.get(t.symbol)
-        if price is None:
-            actions.append(f"⚠️ {t.symbol}: could not fetch price")
-            continue
+    from risk.drawdown import DrawdownGuard
+    guard = DrawdownGuard()
+    for action in actions:
+        if "SL_HIT" in action:
+            guard.record_trade_result(-112.50)  # approximate 1R loss at 1.5% of $7500
+        elif "TP3_HIT" in action:
+            guard.record_trade_result(+337.50)  # approximate 3R win
+        elif "TP2_HIT" in action:
+            guard.record_trade_result(+225.00)
+        elif "TP1_HIT" in action:
+            guard.record_trade_result(+112.50)
 
-        ur = calc_unrealized_r(t, price)
-        print(
-            f"  {t.symbol} {t.direction.upper()}: "
-            f"entry=${t.entry:,.2f}  now=${price:,.2f}  ({ur:+.1f}R)"
-        )
-
-        # Check exit levels
-        status, exit_price, desc = check_trade_levels(t, price)
-
-        if status:
-            closed = close_paper_trade(t.id, exit_price, status, notes="Auto-closed by monitor")
-            if closed:
-                result = closed.result_label()
-                actions.append(f"🔔 {t.symbol} — {desc} → {result}")
-                alerts.append(
-                    f"🔔 {t.symbol} {t.direction.upper()}: {desc}\n"
-                    f"   P&L: {closed.pnl_r:+.1f}R (${closed.pnl_usd:+,.0f})"
-                )
-                print(f"    → CLOSED: {desc} ({closed.pnl_r:+.1f}R)")
-        else:
-            # Breakeven / trailing-stop suggestions
-            if ur >= 1.0:
-                actions.append(
-                    f"💡 {t.symbol}: +{ur:.1f}R — consider moving SL to breakeven"
-                )
-                alerts.append(
-                    f"💡 {t.symbol}: {ur:+.1f}R unrealised — breakeven SL opportunity"
-                )
-            elif ur <= -0.5:
-                actions.append(f"⚠️ {t.symbol}: {ur:+.1f}R — approaching stop loss")
+    alerts: list[str] = list(actions)
 
     # Drawdown guard
-    halted, halt_reason = check_drawdown()
+    halted, halt_reason = guard.is_halted()
     if halted:
         actions.append(f"🛑 DRAWDOWN ALERT: {halt_reason}")
         alerts.append(f"🛑 DRAWDOWN ALERT: {halt_reason}")
@@ -288,6 +259,12 @@ def run_monitor() -> None:
 
     # Final summary
     remaining = get_open_trades()
+    prices: dict[str, float] = {}
+    for t in remaining:
+        if t.symbol not in prices:
+            price = get_current_price(t.symbol)
+            if price is not None:
+                prices[t.symbol] = price
     summary = format_open_trades_summary(remaining, prices)
 
     print(f"\n{summary}")

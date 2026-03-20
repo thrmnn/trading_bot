@@ -30,6 +30,21 @@ def run_scan(market: str | None = None, dry_run: bool = False, paper: bool = Fal
         print("  [PAPER TRADE MODE]")
     print("=" * 60)
 
+    from risk.drawdown import DrawdownGuard
+    guard = DrawdownGuard()
+    halted, halt_reason = guard.is_halted()
+    if halted:
+        print(f"\n🔴 TRADING HALTED: {halt_reason}")
+        print("No new signals will be processed today.")
+        if not dry_run:
+            from bot.notifier import send_alert
+            # Just print — no scan needed
+            return 0
+    mult = guard.sizing_multiplier()
+    if mult < 1.0:
+        print(f"\n⚠️  Size multiplier: {mult}x (drawdown protection active)")
+    print(f"[guard] {guard.status_str()}\n")
+
     if market:
         total_symbols = len(WATCHLIST[market]["symbols"])
     else:
@@ -87,6 +102,10 @@ def main():
     args = parser.parse_args()
 
     if args.status:
+        from risk.drawdown import DrawdownGuard
+        guard = DrawdownGuard()
+        print(guard.status_str())
+        print()
         print_summary()
         return
 
@@ -97,7 +116,10 @@ def main():
         except ValueError:
             print(f"Invalid exit price: {exit_price_str}")
             sys.exit(1)
-        close_paper_trade(trade_id, exit_price, args.reason, args.notes)
+        closed_trade = close_paper_trade(trade_id, exit_price, args.reason, args.notes)
+        if closed_trade and closed_trade.pnl_usd != 0:
+            from risk.drawdown import DrawdownGuard
+            DrawdownGuard().record_trade_result(closed_trade.pnl_usd)
         print_summary()
         return
 

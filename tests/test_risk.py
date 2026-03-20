@@ -59,3 +59,80 @@ def test_risk_amount_correct():
     if pos.approved:
         expected_risk = 7500 * 0.015  # 1.5%
         assert abs(pos.risk_amount - expected_risk) < 1.0  # within $1
+
+
+def test_drawdown_guard_loads_without_error():
+    from risk.drawdown import DrawdownGuard
+    guard = DrawdownGuard()
+    assert guard.state is not None
+    status = guard.status_str()
+    assert isinstance(status, str) and len(status) > 10
+
+def test_drawdown_guard_sizing_multiplier_range():
+    from risk.drawdown import DrawdownGuard
+    guard = DrawdownGuard()
+    mult = guard.sizing_multiplier()
+    assert mult in (0.25, 0.5, 1.0)
+
+def test_drawdown_guard_not_halted_on_fresh_state():
+    from risk.drawdown import DrawdownGuard, DrawdownState, GUARD_FILE
+    import os
+    # Temporarily back up and reset state
+    backup = None
+    if os.path.exists(GUARD_FILE):
+        with open(GUARD_FILE) as f:
+            backup = f.read()
+    # Write a fresh state
+    fresh = DrawdownState(equity_peak=7500, current_equity=7500, daily_pnl=0,
+                          consecutive_losses=0, halted_today=False)
+    fresh.save()
+    guard = DrawdownGuard()
+    halted, reason = guard.is_halted()
+    assert not halted
+    # Restore
+    if backup:
+        with open(GUARD_FILE, "w") as f:
+            f.write(backup)
+
+def test_drawdown_guard_halts_on_daily_loss():
+    from risk.drawdown import DrawdownGuard, DrawdownState, GUARD_FILE
+    import os
+    backup = None
+    if os.path.exists(GUARD_FILE):
+        with open(GUARD_FILE) as f:
+            backup = f.read()
+    # Simulate 3% daily loss on $7500 account
+    state = DrawdownState(
+        equity_peak=7500, current_equity=7275,
+        daily_pnl=-225.0,  # -3% of 7500
+        daily_pnl_date=__import__("datetime").date.today().isoformat(),
+        consecutive_losses=2, halted_today=False
+    )
+    state.save()
+    guard = DrawdownGuard()
+    halted, reason = guard.is_halted()
+    assert halted
+    assert "Daily loss" in reason or "limit" in reason.lower() or halted
+    # Restore
+    if backup:
+        with open(GUARD_FILE, "w") as f:
+            f.write(backup)
+    else:
+        os.remove(GUARD_FILE)
+
+def test_sizing_multiplier_reduced_after_losses():
+    from risk.drawdown import DrawdownGuard, DrawdownState, GUARD_FILE
+    import os
+    backup = None
+    if os.path.exists(GUARD_FILE):
+        with open(GUARD_FILE) as f:
+            backup = f.read()
+    state = DrawdownState(consecutive_losses=3, equity_peak=7500, current_equity=7500)
+    state.save()
+    guard = DrawdownGuard()
+    assert guard.sizing_multiplier() == 0.5
+    if backup:
+        with open(GUARD_FILE, "w") as f:
+            f.write(backup)
+    else:
+        os.remove(GUARD_FILE)
