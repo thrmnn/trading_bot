@@ -84,6 +84,21 @@ def _fetch_yfinance(ticker: str, timeframe: str, limit: int) -> pd.DataFrame:
     return df.tail(limit)
 
 
+def fetch_multi_tf(
+    exchange_id: str,
+    symbol: str,
+    timeframes: list[str],
+) -> dict[str, pd.DataFrame]:
+    """Fetch OHLCV for multiple timeframes. Returns dict keyed by timeframe string."""
+    result = {}
+    for tf in timeframes:
+        try:
+            result[tf] = fetch_ohlcv(exchange_id, symbol, tf)
+        except Exception as e:
+            print(f"[fetcher] Failed {symbol} {tf}: {e}")
+    return result
+
+
 def fetch_ticker(exchange_id: str, symbol: str) -> dict:
     """Fetch current ticker data for a symbol."""
     exchange = get_exchange(exchange_id)
