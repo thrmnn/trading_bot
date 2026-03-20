@@ -81,6 +81,15 @@ PARTIAL_EXIT_RATIOS = [0.40, 0.35, 0.25]  # TP1, TP2, TP3
 # --- Scoring ---
 MIN_SETUP_SCORE = 65  # Minimum score to generate a signal (0-100)
 
+# Per-strategy minimum scores (override MIN_SETUP_SCORE)
+STRATEGY_MIN_SCORES = {
+    "EMA Pullback": 70,        # Stricter — was underperforming in backtest
+    "Breakout + Retest": 65,   # Standard
+    "RSI Divergence": 60,      # Looser — divergence setups are rarer
+}
+MIN_CONFLUENCE = 2  # Minimum confluence factors required (out of 4)
+MAX_CRYPTO_SIGNALS_PER_SCAN = 2  # Correlation guard: max concurrent crypto signals
+
 # --- Paths ---
 OBSIDIAN_JOURNAL_PATH = os.getenv(
     "OBSIDIAN_JOURNAL_PATH",

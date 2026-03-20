@@ -23,6 +23,7 @@ class Signal:
     score: int  # 0-100
     timeframe: str
     reasoning: str
+    confluence: int = 0   # 0-4: count of independent confirming factors
 
     @property
     def risk(self) -> float:

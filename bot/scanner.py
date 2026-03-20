@@ -9,7 +9,50 @@ from strategy.ema_pullback import EMAPullbackStrategy
 from strategy.breakout import BreakoutRetestStrategy
 from strategy.rsi_divergence import RSIDivergenceStrategy
 from risk.manager import RiskManager, PositionSize
-from config import WATCHLIST, TIMEFRAMES, MIN_SETUP_SCORE
+from config import (
+    WATCHLIST, TIMEFRAMES, MIN_SETUP_SCORE,
+    STRATEGY_MIN_SCORES, MIN_CONFLUENCE, MAX_CRYPTO_SIGNALS_PER_SCAN,
+)
+import pandas as pd
+
+
+def score_confluence(signal: Signal, df: pd.DataFrame, bias: str) -> int:
+    """Count independent confirming factors (0-4).
+
+    Factors:
+    1. HTF alignment: daily bias matches signal direction
+    2. RSI zone: RSI in favorable zone for direction
+    3. Volume: above-average volume on signal candle
+    4. Structure: signal near a key level (EMA or S/R)
+    """
+    count = 0
+    latest = df.iloc[-1]
+
+    # 1. HTF alignment
+    if (bias == "bullish" and signal.direction == "long") or \
+       (bias == "bearish" and signal.direction == "short"):
+        count += 1
+
+    # 2. RSI zone
+    rsi = latest.get("rsi", 50)
+    if signal.direction == "long" and rsi < 55:
+        count += 1
+    elif signal.direction == "short" and rsi > 45:
+        count += 1
+
+    # 3. Volume confirmation
+    if latest.get("volume_ratio", 0) >= 1.0:
+        count += 1
+
+    # 4. Price near structure (EMA20 or EMA50 within 0.5%)
+    price = latest["close"]
+    ema20 = latest.get("ema_20", price)
+    ema50 = latest.get("ema_50", price)
+    near_ema = abs(price - ema20) / price < 0.005 or abs(price - ema50) / price < 0.005
+    if near_ema:
+        count += 1
+
+    return count
 
 
 # All registered strategies
@@ -64,6 +107,19 @@ def scan_symbol(
             if bias == "neutral":
                 signal = signal  # Could reduce score here in future
 
+            # Per-strategy minimum score
+            strategy_min = STRATEGY_MIN_SCORES.get(signal.strategy, MIN_SETUP_SCORE)
+            if signal.score < strategy_min:
+                print(f"  [score] {symbol} {signal.strategy} score {signal.score} < min {strategy_min}")
+                continue
+
+            # Confluence gate
+            confluence = score_confluence(signal, df, bias)
+            signal.confluence = confluence
+            if confluence < MIN_CONFLUENCE:
+                print(f"  [confluence] {symbol} skipped — only {confluence}/4 factors confirmed")
+                continue
+
             position = risk_mgr.calculate_position(signal, market_type)
             results.append((signal, position))
 
@@ -93,6 +149,18 @@ def scan_market(market_type: str | None = None) -> list[tuple[Signal, PositionSi
             else:
                 print("no setup")
 
+    # Correlation guard: if too many crypto signals, keep only top-scoring ones
+    crypto_signals = [(s, p) for s, p in all_signals if "/" in s.symbol and "USD" in s.symbol and not any(fx in s.symbol for fx in ["EUR", "GBP", "JPY", "AUD"])]
+    non_crypto = [(s, p) for s, p in all_signals if (s, p) not in crypto_signals]
+
+    if len(crypto_signals) > MAX_CRYPTO_SIGNALS_PER_SCAN:
+        crypto_signals.sort(key=lambda x: x[0].score, reverse=True)
+        dropped = crypto_signals[MAX_CRYPTO_SIGNALS_PER_SCAN:]
+        crypto_signals = crypto_signals[:MAX_CRYPTO_SIGNALS_PER_SCAN]
+        for s, _ in dropped:
+            print(f"  [corr] {s.symbol} dropped — correlation cap ({MAX_CRYPTO_SIGNALS_PER_SCAN} crypto max)")
+        all_signals = non_crypto + crypto_signals
+
     # Sort by score descending
     all_signals.sort(key=lambda x: x[0].score, reverse=True)
 
@@ -110,6 +178,7 @@ def format_scan_report(signals: list[tuple[Signal, PositionSize]]) -> str:
         lines.append(f"{'='*50}")
         lines.append(f"SETUP #{i}")
         lines.append(str(signal))
+        lines.append(f"Confluence: {signal.confluence}/4 factors confirmed")
         lines.append(str(position))
         lines.append("")
 
