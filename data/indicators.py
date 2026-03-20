@@ -1,11 +1,47 @@
-"""Technical indicators using pandas_ta."""
+"""Technical indicators using pure pandas (no pandas_ta dependency)."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
-import pandas_ta as ta
 
 from config import INDICATORS
+
+
+def _ema(series: pd.Series, length: int) -> pd.Series:
+    return series.ewm(span=length, adjust=False).mean()
+
+
+def _sma(series: pd.Series, length: int) -> pd.Series:
+    return series.rolling(window=length).mean()
+
+
+def _rsi(close: pd.Series, length: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.where(delta > 0, 0.0)
+    loss = -delta.where(delta < 0, 0.0)
+    avg_gain = gain.ewm(alpha=1 / length, min_periods=length).mean()
+    avg_loss = loss.ewm(alpha=1 / length, min_periods=length).mean()
+    rs = avg_gain / avg_loss
+    return 100 - (100 / (1 + rs))
+
+
+def _atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14) -> pd.Series:
+    prev_close = close.shift(1)
+    tr = pd.concat([
+        high - low,
+        (high - prev_close).abs(),
+        (low - prev_close).abs(),
+    ], axis=1).max(axis=1)
+    return tr.ewm(span=length, adjust=False).mean()
+
+
+def _bbands(close: pd.Series, length: int = 20, std: float = 2.0) -> pd.DataFrame:
+    mid = _sma(close, length)
+    stdev = close.rolling(window=length).std()
+    upper = mid + std * stdev
+    lower = mid - std * stdev
+    return pd.DataFrame({"bb_lower": lower, "bb_mid": mid, "bb_upper": upper})
 
 
 def add_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -17,30 +53,29 @@ def add_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
     # EMAs
-    df["ema_20"] = ta.ema(df["close"], length=INDICATORS["ema_fast"])
-    df["ema_50"] = ta.ema(df["close"], length=INDICATORS["ema_mid"])
-    df["ema_200"] = ta.ema(df["close"], length=INDICATORS["ema_slow"])
+    df["ema_20"] = _ema(df["close"], length=INDICATORS["ema_fast"])
+    df["ema_50"] = _ema(df["close"], length=INDICATORS["ema_mid"])
+    df["ema_200"] = _ema(df["close"], length=INDICATORS["ema_slow"])
 
     # RSI
-    df["rsi"] = ta.rsi(df["close"], length=INDICATORS["rsi_period"])
+    df["rsi"] = _rsi(df["close"], length=INDICATORS["rsi_period"])
 
     # ATR
-    df["atr"] = ta.atr(df["high"], df["low"], df["close"], length=INDICATORS["atr_period"])
+    df["atr"] = _atr(df["high"], df["low"], df["close"], length=INDICATORS["atr_period"])
 
     # Bollinger Bands
-    bbands = ta.bbands(df["close"], length=INDICATORS["bb_period"], std=INDICATORS["bb_std"])
-    if bbands is not None:
-        df["bb_upper"] = bbands.iloc[:, 2]  # BBU
-        df["bb_mid"] = bbands.iloc[:, 1]    # BBM
-        df["bb_lower"] = bbands.iloc[:, 0]  # BBL
-        df["bb_width"] = (df["bb_upper"] - df["bb_lower"]) / df["bb_mid"]
+    bbands = _bbands(df["close"], length=INDICATORS["bb_period"], std=INDICATORS["bb_std"])
+    df["bb_upper"] = bbands["bb_upper"]
+    df["bb_mid"] = bbands["bb_mid"]
+    df["bb_lower"] = bbands["bb_lower"]
+    df["bb_width"] = (df["bb_upper"] - df["bb_lower"]) / df["bb_mid"]
 
     # Volume MA
-    df["volume_ma"] = ta.sma(df["volume"], length=INDICATORS["volume_ma_period"])
+    df["volume_ma"] = _sma(df["volume"], length=INDICATORS["volume_ma_period"])
     df["volume_ratio"] = df["volume"] / df["volume_ma"]
 
     # ATR ratio (current vs average — for compression detection)
-    df["atr_ma"] = ta.sma(df["atr"], length=20)
+    df["atr_ma"] = _sma(df["atr"], length=20)
     df["atr_ratio"] = df["atr"] / df["atr_ma"]
 
     # EMA slopes (for trend direction)
