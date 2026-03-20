@@ -1,4 +1,4 @@
-.PHONY: test scan backtest status monitor
+.PHONY: test scan backtest status monitor dashboard
 
 test:
 	.venv/bin/python -m pytest tests/ -v --tb=short 2>&1
@@ -17,3 +17,6 @@ status:
 
 monitor:
 	.venv/bin/python bot/monitor.py --dry-run
+
+dashboard:
+	.venv/bin/python dashboard.py
